@@ -90,3 +90,11 @@
 /types.ts                @theosera
 /threat-reports/         @theosera
 /utils/document_integrity.ts  @theosera
+
+# エージェントが毎セッション読む指示と、事前承認 (allowed-tools) を持つコマンド。
+# 上の hook・settings.json と同じく所有者を付け、owner 以外のアカウント (bot・
+# アプリ・fork) が出す PR には owner のレビューを求める。
+/CLAUDE.md               @theosera
+/CLAUDE.global.md        @theosera
+/.claude/commands/       @theosera
+/.claude/skills/         @theosera
