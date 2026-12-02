@@ -67,6 +67,8 @@ Git/Vault filename判定で例外にするのは**final basenameの `.env.exampl
 | 未追跡 `.threat_reports.json` が rebase を阻む | 「remote が track 済 ∧ local が未追跡」のときだけ CI 版を正として **repo 外** (`~/.claude/vault-ops/backups/`) へ退避 | なし |
 | CI push が human push と競合 | CI 側も fetch→rebase→push ×4 (llm-sec-weekly.yml)。両 writer の戦略を rebase に統一 | rebase 衝突のみ loud-fail → 次 run が UPSERT 冪等で自己修復 |
 | iCloud による `.git` 破損 | wrapper 起動時に検知 (ref 名の空白 / packed-refs 異常 / `*.icloud` placeholder) して**修復せず停止** | 検知時 (ref 削除は破壊的操作)。復旧の正典 = vault 管理ノート「iCloud による git 破損」節 |
+| `.git/index.lock` の残骸 (2026-10-03 に後段の「rebase 衝突」と誤表示) | wrapper 起動時に検知して**消さずに停止** (fetch / stage / commit / push の前) | 常に停止。`lsof` で掴んでいるプロセスが無いことを人間が確かめてから消す |
+| iCloud の dataless 化 (`*.icloud` に改名せず同名のまま中身だけ追い出す・2026-12-03 に `.git` 内 107〜131 件で fetch / rebase が数分止まった) | fetch の前に `.git` 内、rebase の前に作業ツリーの変更ファイルの dataless 件数を数えて**警告だけ出して進む** (`ls -lO` の flags 列で数えるのでダウンロードは起きない) | 止めない (可用性の問題で破損ではない)。macOS 専用: Linux の CI では件数が常に 0 |
 | vault へ secret を commit しかける | staged filename を `SECRET_ERE` と `secret_template_scan_path` で検査し、確定した該当名だけ unstage (原本・境界は「Secret-pattern 同期 SLA」参照) | **常に停止 (唯一の必須ハード停止 = セキュリティ境界)** |
 
 ## 構成ファイル
@@ -121,7 +123,7 @@ vault-push-perm() { PERM_NOTE_PATH='/path/to/vault' "$HOME/.claude/bin/safe-vaul
 自動で進むのが既定。以下の**列挙された条件でのみ**停止する (それ以外で止まるのは bug):
 
 1. vault パス不正 / git repo でない / detached HEAD / 未完了 rebase / unmerged 残存
-2. `.git` 破損兆候の検知 (修復は vault 管理ノートの手順で人間が実施)
+2. `.git` 破損兆候の検知 (修復は vault 管理ノートの手順で人間が実施)。`.git/index.lock` の残骸もここで止める (消すのは人間)。iCloud の dataless は警告だけで、停止条件には入れない
 3. rebase 衝突 (abort 済みの状態で停止) / autostash 適用衝突 (stash 退避を案内)
 4. **staged secret 検知** (該当ファイルは unstage 済みの状態で停止)
 5. オフラインで push 不能 (ローカル commit は完了済み = データは失われない)
@@ -203,7 +205,9 @@ LF 名は本文の非秘密性に関係なく読取境界で停止し、何も u
 - カバー: hook (ff 許可 / non-ff 拒否 / force 拒否 / `feature:main` 拒否 / delete・tag skip /
   新規 ref 許可 / リモートオブジェクト未取得→fail-closed 拒否) / wrapper (e2e / JSON 退避と非退避 / 自動 rebase / secret 停止と
   `.env.example` 通過 / ref 破損停止 / autostash 衝突停止 / rebase 衝突 abort /
-  `_quarantine` 非 commit) / installer (初回 / 冪等 / `--copy`)
+  `_quarantine` 非 commit / `index.lock` 残骸で stage 前に停止 (W-10)) / installer (初回 / 冪等 / `--copy`)
+- dataless の警告はサンドボックスで再現できない (iCloud が要る) ので試験に入れていない。
+  実機の確認 = 2026-12-03 の実 Vault で `.git` 内 107 件を検知して警告し、push は 1 回目で成功
 - `node --test .claude/hooks/tests/secret-path-parity.test.cjs` — 実 production の shell assignment / filter / NUL reader を抽出し、共通 `isSecretPath` と比較する。12 families、template、ASCII 境界、全 ECMAScript 空白と隣接 Unicode DATA、caller locale、DUMMY Git の raw 名、Git / read 失敗、LF 停止、exact restore argv を確認する。全 wrapper や実 Vault の commit / push は実行しない。
 
 ## See also
