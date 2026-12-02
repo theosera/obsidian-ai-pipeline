@@ -245,6 +245,21 @@
   オブジェクトの evict (`*.icloud` placeholder) で repo が破損する。発生頻度は
   低いが実害あり。`.githooks/pre-push` 自体が evict されると hook 不在として
   fail-open になる点もこの分離で根治する。
+  - **可用性 (2026-12-03 追記)**: 現行の macOS の iCloud は追い出したファイルを
+    `*.icloud` に改名せず、同名のまま中身だけを外す (dataless)。git がそれを読むと
+    iCloud からのダウンロード待ちで止まる。破損ではないが、`vault-push-perm` が
+    `git rebase --autostash` の段で数分止まった (`.git` 内の dataless 131 件・
+    うち pack 7 件、`*.icloud` は 0 件)。この形は従来の `*.icloud` 検知では見えない。
+- **発生の記録と再発頻度の数え方 (2026-12-03 時点)**:
+  - 2026-12-03: 上の dataless による停止 (再実行で通過)。
+  - 2026-10-03: `.git/index.lock` の残骸で wrapper が「rebase 衝突」と誤表示
+    (owner の記録。iCloud 由来かは未証明)。
+  - 数え方で割れる: 12-03 だけなら 2 か月で 1 件 = 月 0.5 回 (着手条件に未達)。
+    10-03 も数えれば 2 件 = 月 1.0 回 (ちょうど達する)。どちらを数えるかと着手の
+    判断は owner が行う。
+- **当座の対策と限界**: Vault のフォルダを Finder の「ダウンロードしたままにする」に
+  すれば dataless の追い出しは防げる。ref 重複 (`refs/heads/main 2`) と
+  `index.lock` の残骸は防げない (それらは下の wrapper の検知で止める)。
 - **手順** (着手時の参考 — **現時点では実行しない**):
   1. `mkdir -p ~/.git-stores`
   2. `mv "$PERM_NOTE_PATH/.git" ~/.git-stores/permanent-note.git`
@@ -255,7 +270,9 @@
   現状の運用: `vault-ops` wrapper (`safe-vault-push-perm.sh`) が起動時に破損兆候
   (ref 名の空白 / packed-refs 異常 / `.git` 下の `*.icloud`) を検知して停止し、
   復旧は vault 管理ノート「iCloud による git 破損」節の確立手順で人間が行う
-  (ref 削除は破壊的操作のため自動化しない)。着手前に `vault-ops` skill をロード。
+  (ref 削除は破壊的操作のため自動化しない)。2026-12-03 から、`.git/index.lock` の
+  残骸でも起動時に停止し (消すのは人間)、`.git` 内と作業ツリーの dataless の件数を
+  警告だけ出して進む (macOS 専用・停止条件ではない)。着手前に `vault-ops` skill をロード。
 
 ---
 
