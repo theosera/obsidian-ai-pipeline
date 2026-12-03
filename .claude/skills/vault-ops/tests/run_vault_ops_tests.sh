@@ -410,6 +410,28 @@ t_w9_inworktree_backup_dir_rejected() {
   fi
 }
 
+t_w10_stale_index_lock_stops() {
+  # A leftover .git/index.lock (seen 2026-10-03) used to surface later as a
+  # misleading "rebase conflict". The wrapper now stops up front, before any
+  # fetch/stage/commit/push, and names the lock.
+  new_sandbox
+  before_sha="$(origin_main_sha)"
+  local_sha="$(git -C "${SB}/mac-clone" rev-parse HEAD)"
+  printf 'note\n' > "${SB}/mac-clone/notes/w10.md"
+  : > "${SB}/mac-clone/.git/index.lock"
+  run_wrapper
+  staged="$(git -C "${SB}/mac-clone" diff --cached --name-only)"
+  if [ "${rc}" -ne 0 ] && printf '%s' "${out}" | grep -q "index.lock が残っています" \
+     && [ -z "${staged}" ] \
+     && [ "$(git -C "${SB}/mac-clone" rev-parse HEAD)" = "${local_sha}" ] \
+     && [ "$(origin_main_sha)" = "${before_sha}" ] \
+     && [ -e "${SB}/mac-clone/.git/index.lock" ]; then
+    pass "W-10 stale .git/index.lock: stop before staging, nothing committed or pushed, lock left for the human"
+  else
+    fail "W-10" "rc=${rc} staged=${staged} out=${out}"
+  fi
+}
+
 t_w8_quarantine_dir_never_pushed() {
   new_sandbox
   mkdir -p "${SB}/mac-clone/10_Threat_Reports/_quarantine"
@@ -561,6 +583,7 @@ main() {
   t_w7_rebase_conflict_aborts
   t_w8_quarantine_dir_never_pushed
   t_w9_inworktree_backup_dir_rejected
+  t_w10_stale_index_lock_stops
   t_i1_first_install
   t_i2_idempotent_and_zshrc
   t_i3_copy_mode

@@ -189,6 +189,12 @@ GIT_DIR_PATH="$(git rev-parse --git-dir)"
 # Duplicated refs ("refs/heads/main 2") appear as ref files with a space in
 # the name or as malformed packed-refs lines; evicted files appear as
 # *.icloud placeholders. Repair is destructive and stays a human decision.
+[ -e "$GIT_DIR_PATH/index.lock" ] && { printf '❌ %s/index.lock が残っています。lsof で掴んでいるプロセスがないか確認してから削除してください\n' "$GIT_DIR_PATH" >&2; exit 1; }
+count_dataless() { xargs -0 ls -lOd 2>/dev/null | awk '$5 ~ /(^|,)dataless(,|$)/ {n++} END {print n+0}'; }
+git_dataless_n=$(find "$GIT_DIR_PATH" -type f -print0 2>/dev/null | count_dataless || true)
+if [ "${git_dataless_n:-0}" -gt 0 ]; then
+  info "⏳ .git 内に iCloud 未ダウンロードのファイルが ${git_dataless_n} 件あります。fetch / rebase が数分止まることがあります"
+fi
 bad_refs="$(find "${GIT_DIR_PATH}/refs" -name '* *' 2>/dev/null || true)"
 icloud_ph="$(find "${GIT_DIR_PATH}" -name '*.icloud' 2>/dev/null | head -5 || true)"
 packed_dup=""
@@ -257,6 +263,11 @@ fi
 # ---- 5. rebase --autostash onto FETCH_HEAD ----------------------------------
 stash_before="$(git stash list | wc -l | tr -d ' ')"
 rebase_log="$(mktemp "${TMPDIR:-/tmp}/vault-ops-rebase.XXXXXX")"
+dataless_n=$(git ls-files -m -o --exclude-standard -z | count_dataless || true)
+if [ "${dataless_n:-0}" -gt 0 ]; then
+  info "⏳ iCloud 未ダウンロードのファイルが ${dataless_n} 件あります。読み込みで数分かかることがあります"
+fi
+info '🔄 autostash + rebase 中...'
 if ! git rebase --autostash FETCH_HEAD 2>&1 | tee "${rebase_log}"; then
   abort_rebase_if_in_progress
   if grep -qi "untracked working tree files" "${rebase_log}"; then
