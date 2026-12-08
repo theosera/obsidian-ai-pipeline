@@ -764,7 +764,7 @@ export async function run(): Promise<TestSuiteResult> {
       assert.strictEqual(authInternals.ipv6ListenFailureAction(undefined), 'abort');
     });
 
-    runner.test('同じ address と port を既に別の server が持っていれば listenOn は EADDRINUSE で失敗する', async () => {
+    await runner.testAsync('同じ address と port を既に別の server が持っていれば listenOn は EADDRINUSE で失敗する', async () => {
       const http = await import('http');
       const holder = http.createServer();
       const second = http.createServer();
