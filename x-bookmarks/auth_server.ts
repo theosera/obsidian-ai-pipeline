@@ -30,7 +30,10 @@ const AUTH_LISTEN_HOST = '127.0.0.1';
 export function isAllowedAuthHost(host: string | undefined, port: number): boolean {
   if (!host) return false;
   const normalized = host.toLowerCase();
-  return normalized === `localhost:${port}` || normalized === `${AUTH_LISTEN_HOST}:${port}`;
+  const allowed = [`localhost:${port}`, `${AUTH_LISTEN_HOST}:${port}`];
+  // Browsers omit the default HTTP port from Host, so port 80 also arrives bare.
+  if (port === 80) allowed.push('localhost', AUTH_LISTEN_HOST);
+  return allowed.includes(normalized);
 }
 
 function base64UrlEncode(buffer: Buffer): string {

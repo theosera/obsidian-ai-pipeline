@@ -782,6 +782,14 @@ export async function run(): Promise<TestSuiteResult> {
       }
     });
 
+    runner.test('port 80 ではブラウザが省く port 無しの Host も通す', () => {
+      assert.strictEqual(authInternals.isAllowedAuthHost('localhost', 80), true);
+      assert.strictEqual(authInternals.isAllowedAuthHost('127.0.0.1', 80), true);
+      assert.strictEqual(authInternals.isAllowedAuthHost('localhost:80', 80), true);
+      assert.strictEqual(authInternals.isAllowedAuthHost('attacker.example', 80), false);
+      assert.strictEqual(authInternals.isAllowedAuthHost('127.0.0.1:3737', 80), false);
+    });
+
     // =====================================================
     // x_folder_tree: buildFolderTree
     // =====================================================
