@@ -751,8 +751,35 @@ export async function run(): Promise<TestSuiteResult> {
       assert.ok(u.searchParams.get('scope')?.includes('offline.access'));
     });
 
-    runner.test('認可サーバは IPv4 loopback だけで待ち受ける', () => {
+    runner.test('認可サーバは loopback（127.0.0.1 と ::1）だけで待ち受ける', () => {
       assert.strictEqual(authInternals.AUTH_LISTEN_HOST, '127.0.0.1');
+      assert.strictEqual(authInternals.AUTH_LISTEN_HOST_V6, '::1');
+    });
+
+    runner.test('::1 が使えないときは IPv6 loopback が無い場合だけ続け、使用中なら止める', () => {
+      assert.strictEqual(authInternals.ipv6ListenFailureAction('EADDRNOTAVAIL'), 'continue-ipv4-only');
+      assert.strictEqual(authInternals.ipv6ListenFailureAction('EAFNOSUPPORT'), 'continue-ipv4-only');
+      assert.strictEqual(authInternals.ipv6ListenFailureAction('EADDRINUSE'), 'abort');
+      assert.strictEqual(authInternals.ipv6ListenFailureAction('EACCES'), 'abort');
+      assert.strictEqual(authInternals.ipv6ListenFailureAction(undefined), 'abort');
+    });
+
+    runner.test('同じ address と port を既に別の server が持っていれば listenOn は EADDRINUSE で失敗する', async () => {
+      const http = await import('http');
+      const holder = http.createServer();
+      const second = http.createServer();
+      try {
+        await authInternals.listenOn(holder, 0, '127.0.0.1');
+        const address = holder.address();
+        assert.ok(address && typeof address === 'object');
+        await assert.rejects(
+          authInternals.listenOn(second, address.port, '127.0.0.1'),
+          (err: NodeJS.ErrnoException) => err.code === 'EADDRINUSE',
+        );
+      } finally {
+        await new Promise<void>((resolve) => holder.close(() => resolve()));
+        await new Promise<void>((resolve) => second.close(() => resolve()));
+      }
     });
 
     runner.test('Host は同じ port の localhost / 127.0.0.1 だけ通す', () => {
