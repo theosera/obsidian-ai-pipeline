@@ -19,6 +19,20 @@ const TOKEN_ENDPOINT = 'https://api.x.com/2/oauth2/token';
 
 const SCOPES = ['tweet.read', 'users.read', 'bookmark.read', 'offline.access'];
 
+// Listen on IPv4 loopback only, so other hosts on the network cannot reach the
+// short-lived callback server.
+const AUTH_LISTEN_HOST = '127.0.0.1';
+
+/**
+ * Accept only the Host values a local browser sends for this port. Any other
+ * Host (a DNS-rebound name, a different port) is refused before routing.
+ */
+export function isAllowedAuthHost(host: string | undefined, port: number): boolean {
+  if (!host) return false;
+  const normalized = host.toLowerCase();
+  return normalized === `localhost:${port}` || normalized === `${AUTH_LISTEN_HOST}:${port}`;
+}
+
 function base64UrlEncode(buffer: Buffer): string {
   return buffer
     .toString('base64')
@@ -130,6 +144,12 @@ export async function runAuthServer(): Promise<void> {
     req: http.IncomingMessage,
     res: http.ServerResponse
   ): Promise<void> => {
+    if (!isAllowedAuthHost(req.headers.host, port)) {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bad Host');
+      return;
+    }
+
     const reqUrl = new URL(req.url ?? '/', `http://localhost:${port}`);
 
     if (reqUrl.pathname === '/' || reqUrl.pathname === '/auth/login') {
@@ -197,7 +217,7 @@ export async function runAuthServer(): Promise<void> {
     });
   });
 
-  server.listen(port, () => {
+  server.listen(port, AUTH_LISTEN_HOST, () => {
     const loginUrl = `http://localhost:${port}/auth/login`;
     console.log('');
     console.log('🔐 X OAuth 認可サーバを起動しました。');
@@ -210,7 +230,9 @@ export async function runAuthServer(): Promise<void> {
 }
 
 export const __test = {
+  AUTH_LISTEN_HOST,
   buildAuthorizeUrl,
   codeChallengeFromVerifier,
+  isAllowedAuthHost,
   randomBase64Url,
 };

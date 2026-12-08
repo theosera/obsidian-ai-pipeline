@@ -751,6 +751,37 @@ export async function run(): Promise<TestSuiteResult> {
       assert.ok(u.searchParams.get('scope')?.includes('offline.access'));
     });
 
+    runner.test('認可サーバは IPv4 loopback だけで待ち受ける', () => {
+      assert.strictEqual(authInternals.AUTH_LISTEN_HOST, '127.0.0.1');
+    });
+
+    runner.test('Host は同じ port の localhost / 127.0.0.1 だけ通す', () => {
+      assert.strictEqual(authInternals.isAllowedAuthHost('localhost:3737', 3737), true);
+      assert.strictEqual(authInternals.isAllowedAuthHost('127.0.0.1:3737', 3737), true);
+      assert.strictEqual(authInternals.isAllowedAuthHost('LocalHost:3737', 3737), true);
+    });
+
+    runner.test('Host が欠落・別 port・別名なら拒否する', () => {
+      const rejected: Array<string | undefined> = [
+        undefined,
+        '',
+        'localhost',
+        '127.0.0.1',
+        'localhost:3738',
+        '127.0.0.1:80',
+        'attacker.example:3737',
+        'localhost.attacker.example:3737',
+        '127.0.0.1.attacker.example:3737',
+        'localhost:3737.attacker.example',
+        '[::1]:3737',
+        '0.0.0.0:3737',
+        ' localhost:3737',
+      ];
+      for (const host of rejected) {
+        assert.strictEqual(authInternals.isAllowedAuthHost(host, 3737), false, `host=${String(host)}`);
+      }
+    });
+
     // =====================================================
     // x_folder_tree: buildFolderTree
     // =====================================================
