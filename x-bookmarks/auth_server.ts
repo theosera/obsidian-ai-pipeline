@@ -19,6 +19,52 @@ const TOKEN_ENDPOINT = 'https://api.x.com/2/oauth2/token';
 
 const SCOPES = ['tweet.read', 'users.read', 'bookmark.read', 'offline.access'];
 
+// Listen on loopback only, so other hosts on the network cannot reach the
+// short-lived callback server.
+const AUTH_LISTEN_HOST = '127.0.0.1';
+// Browsers usually try ::1 first for `localhost`. Holding [::1]:port as well
+// keeps another local account from taking the login page and the callback.
+const AUTH_LISTEN_HOST_V6 = '::1';
+
+/**
+ * What to do when the [::1] listener cannot start. Only "this machine has no
+ * IPv6 loopback" is safe to ignore: then `localhost` cannot reach ::1 either.
+ * Anything else (EADDRINUSE above all: someone else holds [::1]:port) stops
+ * the auth server before the browser is sent anywhere.
+ */
+export function ipv6ListenFailureAction(code: string | undefined): 'continue-ipv4-only' | 'abort' {
+  return code === 'EADDRNOTAVAIL' || code === 'EAFNOSUPPORT' ? 'continue-ipv4-only' : 'abort';
+}
+
+function listenOn(server: http.Server, port: number, host: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onError = (err: Error): void => {
+      server.off('listening', onListening);
+      reject(err);
+    };
+    const onListening = (): void => {
+      server.off('error', onError);
+      resolve();
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(port, host);
+  });
+}
+
+/**
+ * Accept only the Host values a local browser sends for this port. Any other
+ * Host (a DNS-rebound name, a different port) is refused before routing.
+ */
+export function isAllowedAuthHost(host: string | undefined, port: number): boolean {
+  if (!host) return false;
+  const normalized = host.toLowerCase();
+  const allowed = [`localhost:${port}`, `${AUTH_LISTEN_HOST}:${port}`];
+  // Browsers omit the default HTTP port from Host, so port 80 also arrives bare.
+  if (port === 80) allowed.push('localhost', AUTH_LISTEN_HOST);
+  return allowed.includes(normalized);
+}
+
 function base64UrlEncode(buffer: Buffer): string {
   return buffer
     .toString('base64')
@@ -130,6 +176,12 @@ export async function runAuthServer(): Promise<void> {
     req: http.IncomingMessage,
     res: http.ServerResponse
   ): Promise<void> => {
+    if (!isAllowedAuthHost(req.headers.host, port)) {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bad Host');
+      return;
+    }
+
     const reqUrl = new URL(req.url ?? '/', `http://localhost:${port}`);
 
     if (reqUrl.pathname === '/' || reqUrl.pathname === '/auth/login') {
@@ -173,7 +225,7 @@ export async function runAuthServer(): Promise<void> {
         `);
         console.log(`✅ X OAuth 認証成功。トークン保存先: ${getTokensPath()}`);
         console.log(`   refresh_token: ${tokens.refresh_token ? 'あり' : 'なし (offline.access 未付与?)'}`);
-        server.close(() => process.exit(0));
+        closeAllAndExit();
       } catch (e: any) {
         res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end(`トークン交換失敗: ${e.message}`);
@@ -186,7 +238,7 @@ export async function runAuthServer(): Promise<void> {
     res.end('Not found');
   };
 
-  const server = http.createServer((req, res) => {
+  const onRequest = (req: http.IncomingMessage, res: http.ServerResponse): void => {
     handleRequest(req, res).catch((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`❌ [x-auth] リクエスト処理エラー: ${msg}`);
@@ -195,22 +247,61 @@ export async function runAuthServer(): Promise<void> {
       }
       res.end('Internal error');
     });
-  });
+  };
+  const serverV4 = http.createServer(onRequest);
+  const serverV6 = http.createServer(onRequest);
 
-  server.listen(port, () => {
-    const loginUrl = `http://localhost:${port}/auth/login`;
-    console.log('');
-    console.log('🔐 X OAuth 認可サーバを起動しました。');
-    console.log(`   ${loginUrl}`);
-    console.log('   ブラウザで上記を開いて X の認可を完了してください。');
-    console.log('   (ブラウザが自動起動しない場合は手動で開いてください)');
-    console.log('');
-    tryOpenBrowser(loginUrl);
-  });
+  // Close both listeners (one may never have started) and then exit.
+  const closeAllAndExit = (): void => {
+    let pending = 2;
+    const done = (): void => {
+      pending -= 1;
+      if (pending === 0) process.exit(0);
+    };
+    serverV4.close(done);
+    serverV6.close(done);
+  };
+
+  // Take [::1] first: if it is already held, stop before opening the browser.
+  try {
+    await listenOn(serverV6, port, AUTH_LISTEN_HOST_V6);
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (ipv6ListenFailureAction(code) === 'abort') {
+      console.error(`❌ [::1]:${port} で待ち受けられません (${code ?? String(err)})。`);
+      if (code === 'EADDRINUSE') {
+        console.error('   同じ port を別のプロセスが使っています。止めてから --x-auth をやり直してください。');
+      }
+      process.exit(1);
+    }
+    console.warn(`⚠️ この環境では IPv6 loopback が使えないため、127.0.0.1 だけで待ち受けます (${code})。`);
+  }
+  try {
+    await listenOn(serverV4, port, AUTH_LISTEN_HOST);
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException).code;
+    console.error(`❌ ${AUTH_LISTEN_HOST}:${port} で待ち受けられません (${code ?? String(err)})。`);
+    serverV6.close(() => process.exit(1));
+    return;
+  }
+
+  const loginUrl = `http://localhost:${port}/auth/login`;
+  console.log('');
+  console.log('🔐 X OAuth 認可サーバを起動しました。');
+  console.log(`   ${loginUrl}`);
+  console.log('   ブラウザで上記を開いて X の認可を完了してください。');
+  console.log('   (ブラウザが自動起動しない場合は手動で開いてください)');
+  console.log('');
+  tryOpenBrowser(loginUrl);
 }
 
 export const __test = {
+  AUTH_LISTEN_HOST,
+  AUTH_LISTEN_HOST_V6,
   buildAuthorizeUrl,
   codeChallengeFromVerifier,
+  ipv6ListenFailureAction,
+  isAllowedAuthHost,
+  listenOn,
   randomBase64Url,
 };
