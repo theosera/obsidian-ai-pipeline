@@ -751,6 +751,72 @@ export async function run(): Promise<TestSuiteResult> {
       assert.ok(u.searchParams.get('scope')?.includes('offline.access'));
     });
 
+    runner.test('認可サーバは loopback（127.0.0.1 と ::1）だけで待ち受ける', () => {
+      assert.strictEqual(authInternals.AUTH_LISTEN_HOST, '127.0.0.1');
+      assert.strictEqual(authInternals.AUTH_LISTEN_HOST_V6, '::1');
+    });
+
+    runner.test('::1 が使えないときは IPv6 loopback が無い場合だけ続け、使用中なら止める', () => {
+      assert.strictEqual(authInternals.ipv6ListenFailureAction('EADDRNOTAVAIL'), 'continue-ipv4-only');
+      assert.strictEqual(authInternals.ipv6ListenFailureAction('EAFNOSUPPORT'), 'continue-ipv4-only');
+      assert.strictEqual(authInternals.ipv6ListenFailureAction('EADDRINUSE'), 'abort');
+      assert.strictEqual(authInternals.ipv6ListenFailureAction('EACCES'), 'abort');
+      assert.strictEqual(authInternals.ipv6ListenFailureAction(undefined), 'abort');
+    });
+
+    await runner.testAsync('同じ address と port を既に別の server が持っていれば listenOn は EADDRINUSE で失敗する', async () => {
+      const http = await import('http');
+      const holder = http.createServer();
+      const second = http.createServer();
+      try {
+        await authInternals.listenOn(holder, 0, '127.0.0.1');
+        const address = holder.address();
+        assert.ok(address && typeof address === 'object');
+        await assert.rejects(
+          authInternals.listenOn(second, address.port, '127.0.0.1'),
+          (err: NodeJS.ErrnoException) => err.code === 'EADDRINUSE',
+        );
+      } finally {
+        await new Promise<void>((resolve) => holder.close(() => resolve()));
+        await new Promise<void>((resolve) => second.close(() => resolve()));
+      }
+    });
+
+    runner.test('Host は同じ port の localhost / 127.0.0.1 だけ通す', () => {
+      assert.strictEqual(authInternals.isAllowedAuthHost('localhost:3737', 3737), true);
+      assert.strictEqual(authInternals.isAllowedAuthHost('127.0.0.1:3737', 3737), true);
+      assert.strictEqual(authInternals.isAllowedAuthHost('LocalHost:3737', 3737), true);
+    });
+
+    runner.test('Host が欠落・別 port・別名なら拒否する', () => {
+      const rejected: Array<string | undefined> = [
+        undefined,
+        '',
+        'localhost',
+        '127.0.0.1',
+        'localhost:3738',
+        '127.0.0.1:80',
+        'attacker.example:3737',
+        'localhost.attacker.example:3737',
+        '127.0.0.1.attacker.example:3737',
+        'localhost:3737.attacker.example',
+        '[::1]:3737',
+        '0.0.0.0:3737',
+        ' localhost:3737',
+      ];
+      for (const host of rejected) {
+        assert.strictEqual(authInternals.isAllowedAuthHost(host, 3737), false, `host=${String(host)}`);
+      }
+    });
+
+    runner.test('port 80 ではブラウザが省く port 無しの Host も通す', () => {
+      assert.strictEqual(authInternals.isAllowedAuthHost('localhost', 80), true);
+      assert.strictEqual(authInternals.isAllowedAuthHost('127.0.0.1', 80), true);
+      assert.strictEqual(authInternals.isAllowedAuthHost('localhost:80', 80), true);
+      assert.strictEqual(authInternals.isAllowedAuthHost('attacker.example', 80), false);
+      assert.strictEqual(authInternals.isAllowedAuthHost('127.0.0.1:3737', 80), false);
+    });
+
     // =====================================================
     // x_folder_tree: buildFolderTree
     // =====================================================
