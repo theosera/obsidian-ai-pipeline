@@ -24,7 +24,7 @@ onlyBuiltDependencies: []
 # Shared dev-tool versions, referenced via `"typescript": "catalog:"` etc. in
 # the root package.json. Bump here once.
 # Keep '@types/node' in step with the Node major we run (ci.yml node-version
-# '26.13.1', package.json engines ^24.15.0 || >=26.0.0). Newer majors type APIs
+# '26.15.0', package.json engines ^24.15.0 || >=26.0.0). Newer majors type APIs
 # the running Node does not have.
 catalog:
   typescript: ^7.0.2
