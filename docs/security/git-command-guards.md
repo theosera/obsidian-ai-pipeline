@@ -24,6 +24,8 @@
 
 ## 現在のガード契約（R61修復候補）
 
+egress の判定では、子シェルのコマンドにも実効作業ディレクトリを適用する。確認できた場合は、そのディレクトリを明示した場合と同じ判定にする。必要な作業ディレクトリを確認できない場合は UNKNOWN とする。
+
 公開基点 `950eafdc756ca14544217b991254229b7da83de8` に対し、暗黙のcommand-not-found handler、`wait -p` の実効target、Git実効transport sourceと、試験subjectのsource選択を修復する候補である。局所的なUNKNOWNを使い、選択条件と正常対照を分ける。現在の固定入口はこの `current-guard-contract` anchorとし、[R60の資源境界](#r60-resource-contract)と[R57の歴史の契約](#r57-current-contract)を併せて読む。新sourceの全件・CI・両fresh reviewの完了は別の証拠で確認する。
 
 追加修復でも、確認できたpolicy違反はFORBIDDEN、実選択source・引数の役割・実行contextが不足すればUNKNOWN、対応する条件を満たした範囲だけをALLOWとする。FORBIDDENとUNKNOWNは既存のdeny wireを使い、理由の区別を保つ。無出力ALLOWを任意shell・任意programの安全認証にはしない。

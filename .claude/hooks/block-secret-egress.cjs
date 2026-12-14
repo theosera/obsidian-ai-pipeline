@@ -468,7 +468,7 @@ function knownInvocationContext(invocation) {
       invocation.unknownContextBefore || invocation.cdLikeBefore && !cdCwd || invocation.envUnknown ||
       invocation.unsafeGroupSetup || invocation.functionCallName) return false;
   const identity = executableIdentity.invocationExecutableIdentity(invocation, {
-    environment: process.env, cwd: cdCwd || baseDir,
+    environment: process.env, cwd: cdCwd || invocation.egressSourceCwd || baseDir,
     builtinNames: ['true', 'false', 'test', '[', 'echo', 'printf', 'pwd', 'read', 'mapfile', 'readarray', ':'],
   });
   return ['builtin', 'trusted-external'].includes(identity.kind) &&
@@ -488,7 +488,7 @@ function untrustedClientExecution(invocation, additionalClientName = null) {
   // does not change lookup through an all-absolute PATH into arbitrary code.
   if (['git', 'bash', 'sh', 'zsh', 'dash', 'ksh', 'mksh', 'fish'].includes(invocation.name)) {
     const identity = executableIdentity.invocationExecutableIdentity({ ...invocation, incomplete: false }, {
-      environment: process.env, cwd: invocation.cdLikeBefore ? undefined : baseDir,
+      environment: process.env, cwd: invocation.cdLikeBefore ? invocation.egressShellCwd : invocation.egressSourceCwd || baseDir,
     });
     return identity.kind !== 'trusted-external';
   }
@@ -520,7 +520,7 @@ function untrustedWrapperQueryExecution(invocation) {
   const identity = executableIdentity.invocationExecutableIdentity({ ...invocation, nonExec: false, name: launcher, nameWord: selected.word,
     executableSearch: selected.executableSearch, wrapperNames: invocation.wrapperNames.slice(0, index),
     wrapperProgramWords: wrappers.slice(0, index), wrapped: index > 0 }, {
-    environment: process.env, cwd: invocation.cdLikeBefore ? undefined : baseDir,
+    environment: process.env, cwd: invocation.cdLikeBefore ? undefined : invocation.egressSourceCwd || baseDir,
     builtinNames: ['command', 'builtin', 'exec', ...(reservedTime ? ['time'] : [])],
   });
   return !['builtin', 'trusted-external'].includes(identity.kind);
@@ -6444,6 +6444,38 @@ function gitVerdict(g, verdict) {
   return verdict === 'FORBIDDEN' && (!invocation || !knownInvocationContext(invocation) ||
     g.unknownContextBefore || g.cdLikeBefore || g.dynamicOpt) ? 'UNKNOWN' : verdict;
 }
+function leadingShellDirectory({ source, primary }) {
+  if (!source || !/^\s*cd\s/.test(source) || inheritedFunctionNames.includes('cd') ||
+      primary.invocations.some(item => item.name === 'alias' || item.name === 'eval' || item.trapScripts.length)) return null;
+  let parsed;
+  try { parsed = guard.parseShell(source); } catch { return null; }
+  if (parsed.errors.length || parsed.unsupportedSources.length || parsed.async || parsed.evaluationUnknown) return null;
+  let cwd;
+  for (const [index, command] of parsed.cmds.entries()) {
+    const item = primary.invocations[index];
+    const [word, option] = command.words;
+    if (!item || !word || item.words[0]?.start !== word.start || item.scope !== primary.invocations[0].scope ||
+        command.scope !== parsed.scope || command.definitionName || command.functionBody || command.functionBodyUnknown ||
+        command.effects.length !== 1 || command.effects[0].unsafeSetup || item.functionCallName ||
+        item.incomplete || item.dynamicName || item.cdLikeHere || item.unknownContextBefore || item.unsafeGroupSetup || item.policyRootUnknown) return null;
+    if (item.name !== 'cd') return cwd ? { item, cwd } : null;
+    const target = command.words.at(-1);
+    if (word.raw !== 'cd' || !(command.words.length === 2 || command.words.length === 3 && option.raw === '-P') ||
+        !knownWord(target) || target.dynamicMaySplit || target.globExpanded || target.braceExpanded || target.tildeExpanded ||
+        !path.isAbsolute(target.text) || target.text.startsWith('//') || target.text.split('/').some(p => p === '.' || p === '..') ||
+        command.effects[0].pipeline || command.redirs.length || command.heredocBodies.length) return null;
+    const next = parsed.cmds[index + 1]?.words[0];
+    if (!next || !/^[ \t]*&&\s*$/.test(source.slice(target.start + target.raw.length, next.start))) return null;
+    try {
+      cwd = fs.realpathSync.native(target.text);
+      const stat = fs.statSync(cwd);
+      if (!stat.isDirectory() || !(stat.mode & 0o111)) return null;
+      fs.accessSync(target.text, fs.constants.X_OK);
+    } catch { return null; }
+  }
+  return null;
+}
+
 /** Parse interpreter strings as code, retaining ordinary literal arguments as data. */
 let hyphenFunctionSourceUnknown = false;
 let functionUnsetSourceUnknown = false;
@@ -6456,7 +6488,9 @@ function collectNetworkInvocations(inspection, depth = 0, transportDescriptor = 
   for (const problem of inspection.problems) pendingParserProblems.add(problem);
   for (const invocation of inspection.invocations) {
     invocationSources.set(invocation, inspection.invocations);
-    if (descriptor.parent) invocation.egressParentOperandContext = descriptor.parent.egressOperandContext || { cwd: null };
+    if (descriptor.cwd) invocation.egressSourceCwd = descriptor.cwd;
+    if (descriptor.parent) invocation.egressParentOperandContext = descriptor.parent.cdLikeBefore && descriptor.script?.shellCwd
+      ? { cwd: descriptor.script.shellCwd } : descriptor.parent.egressOperandContext || { cwd: null };
     invocation.egressOperandContext = operandPathContext(invocation);
   }
   for (const g of inspection.gits) {
@@ -6536,11 +6570,19 @@ function collectNetworkInvocations(inspection, depth = 0, transportDescriptor = 
     if (gitCommand) scripts.push(...credentialHelperSources(gitCommand));
     scripts.push(...sshCommandSources(invocation));
     if (invocation.splitString) {
-      for (const script of invocation.splitWords) result.push(...collectNetworkInvocations(envSplitInspection(invocation, script), depth + 1, { unsupported: true }));
+      for (const script of invocation.splitWords) result.push(...collectNetworkInvocations(envSplitInspection(invocation, script), depth + 1,
+        { unsupported: true, cwd: descriptor.cwd, parent: descriptor.cwd ? invocation : null }));
     }
     if (['bash', 'sh', 'zsh', 'dash', 'ksh', 'mksh', 'fish'].includes(invocation.name)) {
+      if (invocation.cdLikeBefore && descriptor.leadingDirectory === undefined) {
+        descriptor.leadingDirectory = leadingShellDirectory(descriptor);
+      }
+      const shellCwd = invocation.cdLikeHere ? null : invocation.cdLikeBefore
+        ? (descriptor.leadingDirectory?.item === invocation ? descriptor.leadingDirectory.cwd : null)
+        : descriptor.cwd || baseDir;
+      invocation.egressShellCwd = shellCwd;
       const shellIdentity = executableIdentity.invocationExecutableIdentity({ ...invocation, incomplete: false }, {
-        environment: process.env, cwd: invocation.cdLikeBefore ? undefined : baseDir,
+        environment: process.env, cwd: shellCwd,
       });
       // Do not promote an unknown program's literal operand into executed shell
       // code. The selected parent is retained for the deferred identity refusal;
@@ -6581,11 +6623,12 @@ function collectNetworkInvocations(inspection, depth = 0, transportDescriptor = 
         deny('interactive child shell の ENV が選ぶ startup filename・展開・本文を検査できません。literal な -c source も、それより先に実行され得る startup source を証明しません。' + UNKNOWN_OWNER_GATE);
       }
       if (invocation.shellSourceUnknown || invocation.incomplete) deny('シェルの option / argv 境界から実行する source を確定できず、egress ガードで検査できません (fail-closed)。' + UNKNOWN_OWNER_GATE);
-      scripts.push(...invocation.shellScripts.map((script) => ({ ...script, initialPositionals: invocation.shellPositionals })));
+      if (!shellCwd) deny('子シェルの実効作業ディレクトリを確認できません。' + UNKNOWN_OWNER_GATE, 'UNKNOWN');
+      scripts.push(...invocation.shellScripts.map((script) => ({ ...script, shellCwd, initialPositionals: invocation.shellPositionals })));
       if (!invocation.shellCommandMode && invocation.shellReadsStdin) {
         const stdinSource = shellStdinSource(invocation);
         if (!stdinSource) deny('シェルが実行する stdin の完全な effective fd 0 source を検査できません。pipeline / file / FD redirection / heredoc / 競合入力の実行内容は判断不能です。' + UNKNOWN_OWNER_GATE);
-        scripts.push(stdinSource);
+        scripts.push({ ...stdinSource, shellCwd });
       } else if (!invocation.shellCommandMode) {
         deny('シェルが実行する filename / executable source の内容を検査できません。literal な名前も source 本文の証明にはなりません。' + UNKNOWN_OWNER_GATE);
       }
@@ -6620,7 +6663,8 @@ function collectNetworkInvocations(inspection, depth = 0, transportDescriptor = 
         g.configs.push(...script.gitContext.configs.filter((config) => destinationConfig(config.split('=')[0])));
         g.configEnvs.push(...script.gitContext.configEnvs);
       }
-      result.push(...collectNetworkInvocations(nested, depth + 1, { source: literal.text, parent: invocation, script, unsupported: !!script.gitContext }));
+      result.push(...collectNetworkInvocations(nested, depth + 1, { source: literal.text, parent: invocation, script,
+        cwd: script.shellCwd || descriptor.cwd, unsupported: !!script.gitContext }));
     }
   }
   return result;
@@ -7090,6 +7134,7 @@ if ((selectedSecretEvidence || rawSecretFileMatches(sshReadEvidence)) &&
 }
 
 for (const g of inspectedGits) {
+  const sourceCwd = gitInvocationContexts.get(g)?.egressSourceCwd || baseDir;
   if (['add', 'stage'].includes(g.sub) && !g.terminal) {
     const added = guard.parseAddArgs(g.args);
     if (!added.terminal && added.unsafePathspec) {
@@ -7102,10 +7147,10 @@ for (const g of inspectedGits) {
       if (added.pathspecs.some((word) => guard.isSecretOperandPath(word.literalPath, g.egressOperandContext))) {
         deny('git add / stage の literal pathspec が既存の secret filename 禁止に当たります。ファイル内容を確認したものではありません。必要な操作は owner に対象・操作を確認してください。', gitVerdict(g, 'FORBIDDEN'));
       }
-      const physicalCwd = g.cdirs.length ? guard.gitFilesystemDir(baseDir, g.cdirs) : null;
-      const inspectCwd = physicalCwd || guard.resolveDir(baseDir, g.cdirs);
+      const physicalCwd = g.cdirs.length ? guard.gitFilesystemDir(sourceCwd, g.cdirs) : null;
+      const inspectCwd = physicalCwd || guard.resolveDir(sourceCwd, g.cdirs);
       if (g.cdirs.length && !physicalCwd && added.pathspecs.length) gitPathRootUnknown = true;
-      const rootPaths = [process.env.CLAUDE_PROJECT_DIR || process.cwd(), baseDir, inspectCwd];
+      const rootPaths = [process.env.CLAUDE_PROJECT_DIR || process.cwd(), baseDir, sourceCwd, inspectCwd];
       const roots = new Set(rootPaths.flatMap(dir => [path.resolve(dir), guard.filesystemPath(dir, '')].filter(Boolean)));
       const rootPath = value => {
         const verdict = guard.gitPathspecRootVerdict(inspectCwd, value, roots);
@@ -7143,7 +7188,7 @@ for (const g of inspectedGits) {
   }
   if (g.outboundRole && !g.outboundRole.terminal) {
     const role = g.outboundRole;
-    const directory = guard.gitFilesystemDir(baseDir, g.cdirs);
+    const directory = guard.gitFilesystemDir(sourceCwd, g.cdirs);
     const confirmedFile = word => {
       const literal = literalSourceWord(word);
       if (!literal || !directory) return false;
@@ -7306,7 +7351,7 @@ for (const g of inspectedGits) {
   const primaryInvocation = gitInvocationContexts.get(g);
   const metadataInvocation = transportMetadataInvocation(primaryInvocation);
   const projection = claudePushCdProjection(g, primaryInvocation);
-  const verdict = metadataInvocation ? inspectEffectiveGitTransport(projection?.git || g, metadataInvocation, baseDir,
+  const verdict = metadataInvocation ? inspectEffectiveGitTransport(projection?.git || g, metadataInvocation, primaryInvocation.egressSourceCwd || baseDir,
     projection ? { requiredPushURL: 'https://github.com/theosera/obsidian-ai-pipeline.git', requiredPushBranch: projection.branch } : undefined) :
     { category: 'UNKNOWN', reason: 'Git transport と同じ source / cwd / environment 条件を再構成できません。' };
   if (verdict) deny(verdict.reason + UNKNOWN_OWNER_GATE, 'UNKNOWN');

@@ -84,13 +84,18 @@ test('CX-1110-2 04', () => {
   if (process.env.CX_1110_2_PR_HOOKS) assert.equal(observe(command, protectedDir, process.env.CX_1110_2_PR_HOOKS), 'FORBIDDEN');
 });
 test('CX-1110-2 05', () => {
-  const command = change(protectedDir, shell(source('write', leaf)));
-  assert.equal(observe(command, ordinaryDir), 'UNKNOWN');
+  const body = shell(source('write', leaf));
+  const command = change(protectedDir, body);
+  const explicit = observe(body, protectedDir);
+  assert.equal(explicit, 'FORBIDDEN');
+  assert.equal(observe(command, ordinaryDir), explicit);
   if (process.env.CX_1110_2_PR_HOOKS) assert.equal(observe(command, ordinaryDir, process.env.CX_1110_2_PR_HOOKS), 'UNKNOWN');
 });
 test('CX-1110-2 06', () => {
-  const command = change(protectedDir, shell(shell(source('write', leaf))));
-  assert.equal(observe(command, ordinaryDir), 'UNKNOWN');
+  const body = shell(shell(source('write', leaf)));
+  const explicit = observe(body, protectedDir);
+  assert.equal(explicit, 'FORBIDDEN');
+  assert.equal(observe(change(protectedDir, body), ordinaryDir), explicit);
 });
 test('CX-1110-2 07', () => {
   const command = change(protectedDir, shell(source('write', ordinaryFile)));
@@ -118,7 +123,7 @@ test('CX-1110-2 11', () => {
   }
 });
 test('CX-1110-2 counts', t => {
-  assert.equal(hookCalls, process.env.CX_1110_2_PR_HOOKS ? 14 : 12);
+  assert.equal(hookCalls, process.env.CX_1110_2_PR_HOOKS ? 16 : 14);
   assert.equal(fs.existsSync(marker), false);
   t.diagnostic(JSON.stringify({ hookCalls, nativeAttempts: 0, proposedCommandsExecuted: 0 }));
 });
