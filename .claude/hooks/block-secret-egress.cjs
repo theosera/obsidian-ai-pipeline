@@ -6444,7 +6444,9 @@ function gitVerdict(g, verdict) {
   return verdict === 'FORBIDDEN' && (!invocation || !knownInvocationContext(invocation) ||
     g.unknownContextBefore || g.cdLikeBefore || g.dynamicOpt) ? 'UNKNOWN' : verdict;
 }
-function leadingShellDirectory({ source, primary }) {
+function leadingShellDirectory({ source, primary, parent, script }) {
+  if (parent && (!script?.shellCwd || parent.unknownContextBefore ||
+      (!parent.cdLikeBefore && !parent.egressOperandContext?.cwd))) return null;
   if (!source || !/^\s*cd\s/.test(source) || inheritedFunctionNames.includes('cd') ||
       primary.invocations.some(item => item.name === 'alias' || item.name === 'eval' || item.trapScripts.length)) return null;
   let parsed;
