@@ -123,4 +123,11 @@ test('Egress decisions agree with the effective working directory', async t => {
       assert.equal(nested, explicit);
     }
   });
+  await t.test('Reparsed commands require a verified working directory', () => {
+    const run = 'eval ' + quote(query);
+    const shell = body => 'cd ' + quote(first) + ' && /bin/bash -c ' + quote(body);
+    assert.equal(observe(second, shell(run)), 'ALLOW');
+    assert.equal(observe(second, run), 'UNKNOWN');
+    assert.equal(observe(second, shell('cd ' + quote(second) + ' && ' + run)), 'UNKNOWN');
+  });
 });

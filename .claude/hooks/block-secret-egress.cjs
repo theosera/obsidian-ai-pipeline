@@ -6479,6 +6479,13 @@ function leadingShellDirectory({ source, primary, parent, script }) {
   return null;
 }
 
+function inheritedSourceDirectory(cwd, invocation) {
+  if (cwd && (invocation.cdLikeBefore || invocation.cdLikeHere || invocation.unknownContextBefore)) {
+    deny('再解析するコマンドの実効作業ディレクトリを確認できません。' + UNKNOWN_OWNER_GATE, 'UNKNOWN');
+  }
+  return cwd;
+}
+
 /** Parse interpreter strings as code, retaining ordinary literal arguments as data. */
 let hyphenFunctionSourceUnknown = false;
 let functionUnsetSourceUnknown = false;
@@ -6574,7 +6581,7 @@ function collectNetworkInvocations(inspection, depth = 0, transportDescriptor = 
     scripts.push(...sshCommandSources(invocation));
     if (invocation.splitString) {
       for (const script of invocation.splitWords) result.push(...collectNetworkInvocations(envSplitInspection(invocation, script), depth + 1,
-        { unsupported: true, cwd: descriptor.cwd, parent: descriptor.cwd ? invocation : null }));
+        { unsupported: true, cwd: inheritedSourceDirectory(descriptor.cwd, invocation), parent: descriptor.cwd ? invocation : null }));
     }
     if (['bash', 'sh', 'zsh', 'dash', 'ksh', 'mksh', 'fish'].includes(invocation.name)) {
       if (invocation.cdLikeBefore && descriptor.leadingDirectory === undefined) {
@@ -6668,7 +6675,7 @@ function collectNetworkInvocations(inspection, depth = 0, transportDescriptor = 
         g.configEnvs.push(...script.gitContext.configEnvs);
       }
       result.push(...collectNetworkInvocations(nested, depth + 1, { source: literal.text, parent: invocation, script,
-        cwd: script.shellCwd || descriptor.cwd, unsupported: !!script.gitContext }));
+        cwd: script.shellCwd || inheritedSourceDirectory(descriptor.cwd, invocation), unsupported: !!script.gitContext }));
     }
   }
   return result;
