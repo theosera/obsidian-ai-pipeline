@@ -6452,7 +6452,7 @@ function leadingShellDirectory({ source, primary, parent, script }) {
   let parsed;
   try { parsed = guard.parseShell(source); } catch { return null; }
   if (parsed.errors.length || parsed.unsupportedSources.length || parsed.async || parsed.evaluationUnknown) return null;
-  let cwd;
+  let directory = null;
   for (const [index, command] of parsed.cmds.entries()) {
     const item = primary.invocations[index];
     const [word, option] = command.words;
@@ -6460,7 +6460,7 @@ function leadingShellDirectory({ source, primary, parent, script }) {
         command.scope !== parsed.scope || command.definitionName || command.functionBody || command.functionBodyUnknown ||
         command.effects.length !== 1 || command.effects[0].unsafeSetup || item.functionCallName ||
         item.incomplete || item.dynamicName || item.cdLikeHere || item.unknownContextBefore || item.unsafeGroupSetup || item.policyRootUnknown) return null;
-    if (item.name !== 'cd') return cwd ? { item, cwd } : null;
+    if (item.name !== 'cd') return directory && { item, ...directory };
     const target = command.words.at(-1);
     if (word.raw !== 'cd' || !(command.words.length === 2 || command.words.length === 3 && option.raw === '-P') ||
         !knownWord(target) || target.dynamicMaySplit || target.globExpanded || target.braceExpanded || target.tildeExpanded ||
@@ -6469,10 +6469,11 @@ function leadingShellDirectory({ source, primary, parent, script }) {
     const next = parsed.cmds[index + 1]?.words[0];
     if (!next || !/^[ \t]*&&\s*$/.test(source.slice(target.start + target.raw.length, next.start))) return null;
     try {
-      cwd = fs.realpathSync.native(target.text);
+      const cwd = fs.realpathSync.native(target.text);
       const stat = fs.statSync(cwd);
       if (!stat.isDirectory() || !(stat.mode & 0o111)) return null;
       fs.accessSync(target.text, fs.constants.X_OK);
+      directory = { cwd, operandCwd: target.text };
     } catch { return null; }
   }
   return null;
@@ -6492,7 +6493,7 @@ function collectNetworkInvocations(inspection, depth = 0, transportDescriptor = 
     invocationSources.set(invocation, inspection.invocations);
     if (descriptor.cwd) invocation.egressSourceCwd = descriptor.cwd;
     if (descriptor.parent) invocation.egressParentOperandContext = descriptor.parent.cdLikeBefore && descriptor.script?.shellCwd
-      ? { cwd: descriptor.script.shellCwd } : descriptor.parent.egressOperandContext || { cwd: null };
+      ? { cwd: descriptor.parent.egressShellOperandCwd } : descriptor.parent.egressOperandContext || { cwd: null };
     invocation.egressOperandContext = operandPathContext(invocation);
   }
   for (const g of inspection.gits) {
@@ -6579,10 +6580,11 @@ function collectNetworkInvocations(inspection, depth = 0, transportDescriptor = 
       if (invocation.cdLikeBefore && descriptor.leadingDirectory === undefined) {
         descriptor.leadingDirectory = leadingShellDirectory(descriptor);
       }
+      const leading = descriptor.leadingDirectory?.item === invocation ? descriptor.leadingDirectory : null;
       const shellCwd = invocation.cdLikeHere ? null : invocation.cdLikeBefore
-        ? (descriptor.leadingDirectory?.item === invocation ? descriptor.leadingDirectory.cwd : null)
-        : descriptor.cwd || baseDir;
+        ? leading?.cwd ?? null : descriptor.cwd || baseDir;
       invocation.egressShellCwd = shellCwd;
+      invocation.egressShellOperandCwd = leading?.operandCwd ?? null;
       const shellIdentity = executableIdentity.invocationExecutableIdentity({ ...invocation, incomplete: false }, {
         environment: process.env, cwd: shellCwd,
       });
