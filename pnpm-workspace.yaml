@@ -29,4 +29,4 @@ onlyBuiltDependencies: []
 catalog:
   typescript: ^7.0.2
   '@types/node': ^26.6.6
-  tsx: ^4.23.15
+  tsx: ^4.23.16
