@@ -319,3 +319,41 @@ jobs:
             grep -q "typescript($rule)" <<<"$out" || { echo "::error::type-aware rule $rule did not fire"; exit 1; }
           done
           echo "positive control OK"
+
+  secret-scan:
+    name: Secret scan (gitleaks history)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The whole history reachable from HEAD is scanned, not only the diff.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install pinned gitleaks v8.30.1 (checksum verified)
+        # No third-party action: the release archive is pinned by version and
+        # by the sha256 published in gitleaks_8.30.1_checksums.txt.
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/gitleaks.XXXXXX")"
+          archive="$dir/gitleaks.tar.gz"
+          curl --disable --fail --silent --show-error --location --proto '=https' \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            --output "$archive"
+          printf '%s  %s\n' \
+            551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb \
+            "$archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$dir" gitleaks
+          "$dir/gitleaks" version
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Scan history reachable from HEAD (redacted, counts only)
+        # Same git log flags as the gitleaks default, limited to HEAD instead of
+        # --all. --redact and no --verbose: the public log shows counts only.
+        # No report artifact is uploaded. Findings fail the job (exit code 1).
+        run: |
+          set -euo pipefail
+          echo "scanned HEAD=$(git rev-parse HEAD) commits=$(git rev-list --count HEAD)"
+          gitleaks git --redact --no-banner \
+            --log-opts="--full-history --diff-filter=tuxdb HEAD" .
