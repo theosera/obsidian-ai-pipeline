@@ -327,7 +327,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          # The whole history reachable from HEAD is scanned, not only the diff.
+          # Full history, so the fixed base commit below is present locally.
           fetch-depth: 0
           persist-credentials: false
 
@@ -348,12 +348,18 @@ jobs:
           "$dir/gitleaks" version
           echo "$dir" >> "$GITHUB_PATH"
 
-      - name: Scan history reachable from HEAD (redacted, counts only)
-        # Same git log flags as the gitleaks default, limited to HEAD instead of
-        # --all. --redact and no --verbose: the public log shows counts only.
+      - name: Scan commits after the fixed base (redacted, counts only)
+        # Same git log flags as the gitleaks default, limited to BASE..HEAD.
+        # History up to BASE is outside this job: it is already public, so a
+        # value found there is handled by rotating it, not by CI.
+        # --redact and no --verbose: the public log shows counts only.
         # No report artifact is uploaded. Findings fail the job (exit code 1).
+        env:
+          BASE: 8f7f1fd8cbd97a4e873f1e42b38d2f1d3eae395d
         run: |
           set -euo pipefail
-          echo "scanned HEAD=$(git rev-parse HEAD) commits=$(git rev-list --count HEAD)"
+          # Fail rather than scan a wrong range if BASE is not an ancestor.
+          git merge-base --is-ancestor "$BASE" HEAD
+          echo "scanned BASE=$BASE HEAD=$(git rev-parse HEAD) commits=$(git rev-list --count "$BASE..HEAD")"
           gitleaks git --redact --no-banner \
-            --log-opts="--full-history --diff-filter=tuxdb HEAD" .
+            --log-opts="--full-history --diff-filter=tuxdb $BASE..HEAD" .
