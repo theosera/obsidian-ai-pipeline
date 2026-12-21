@@ -319,3 +319,47 @@ jobs:
             grep -q "typescript($rule)" <<<"$out" || { echo "::error::type-aware rule $rule did not fire"; exit 1; }
           done
           echo "positive control OK"
+
+  secret-scan:
+    name: Secret scan (gitleaks history)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # Full history, so the fixed base commit below is present locally.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install pinned gitleaks v8.30.1 (checksum verified)
+        # No third-party action: the release archive is pinned by version and
+        # by the sha256 published in gitleaks_8.30.1_checksums.txt.
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/gitleaks.XXXXXX")"
+          archive="$dir/gitleaks.tar.gz"
+          curl --disable --fail --silent --show-error --location --proto '=https' \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            --output "$archive"
+          printf '%s  %s\n' \
+            551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb \
+            "$archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$dir" gitleaks
+          "$dir/gitleaks" version
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Scan commits after the fixed base (redacted, counts only)
+        # Same git log flags as the gitleaks default, limited to BASE..HEAD.
+        # History up to BASE is outside this job: it is already public, so a
+        # value found there is handled by rotating it, not by CI.
+        # --redact and no --verbose: the public log shows counts only.
+        # No report artifact is uploaded. Findings fail the job (exit code 1).
+        env:
+          BASE: 8f7f1fd8cbd97a4e873f1e42b38d2f1d3eae395d
+        run: |
+          set -euo pipefail
+          # Fail rather than scan a wrong range if BASE is not an ancestor.
+          git merge-base --is-ancestor "$BASE" HEAD
+          echo "scanned BASE=$BASE HEAD=$(git rev-parse HEAD) commits=$(git rev-list --count "$BASE..HEAD")"
+          gitleaks git --redact --no-banner \
+            --log-opts="--full-history --diff-filter=tuxdb $BASE..HEAD" .
