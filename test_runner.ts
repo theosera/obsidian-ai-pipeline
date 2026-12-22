@@ -64,6 +64,9 @@ let totalFailed = 0;
 const suiteResults: { name: string; passed: number; failed: number }[] = [];
 
 async function main() {
+  // PIPELINE_DB_DIR は一時 vault より優先される。実 DB の置き場を指したまま回すと、
+  // 行を消すテストが実データに当たるため、全スイートの前に外す。
+  delete process.env.PIPELINE_DB_DIR;
   for (const suite of suites) {
     console.log(`\n======== ${suite.name} ========`);
     let result: { passed: number; failed: number };
