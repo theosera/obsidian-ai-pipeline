@@ -37,7 +37,7 @@ import {
 } from '../x-bookmarks/session_registry';
 import { runSyncPhase, __test as syncInternals } from '../x-bookmarks/session_sync';
 import { __test as aiInternals, createInteractiveOrphanResolver } from '../x-bookmarks/session_ai';
-import { XBookmarksDb, getDb } from '../x-bookmarks/db';
+import { XBookmarksDb, closeDb as closeXBookmarksDb, getDb } from '../x-bookmarks/db';
 import Database from 'better-sqlite3';
 import { __test as authInternals } from '../x-bookmarks/auth_server';
 import { TestRunner, type TestSuiteResult } from './helpers';
@@ -2291,6 +2291,45 @@ body
         db.close();
       });
 
+      await runner.testAsync('summarizePendingBookmarks: onlyTweetIds の行だけ AI へ送る (resummarizeAll は全件)', async () => {
+        const db = new XBookmarksDb(':memory:');
+        for (const [tweetId, tweetText] of [['old', '過去の本文'], ['new', '今回の本文']]) {
+          db.upsertBookmark({
+            tweetId,
+            url: `https://x.com/a/status/${tweetId}`,
+            tweetText,
+            xFolderName: 'F',
+            vaultPath: 'X_Bookmarks/F',
+          });
+        }
+        const prompts: string[] = [];
+        const onlyTweetIds = new Set(['new']);
+
+        for (const mode of ['inline', 'batch'] as const) {
+          prompts.length = 0;
+          db.clearAllAiSummaries();
+          const stats = await summarizePendingBookmarks({
+            db, mode, silent: true, onlyTweetIds,
+            callAi: async (prompt) => {
+              prompts.push(prompt);
+              return mode === 'batch' ? '{"summaries":["要約"]}' : '要約';
+            },
+          });
+          assert.strictEqual(stats.pending, 1, `${mode}: 対象は今回の 1 件`);
+          assert.strictEqual(stats.succeeded, 1);
+          assert.ok(!prompts.join('\n').includes('過去の本文'), `${mode}: 過去の行の本文は送らない`);
+          const old = db.listBookmarksForExport().find(r => r.tweet_id === 'old')!;
+          assert.strictEqual(old.ai_summary, null, `${mode}: 過去の行は NULL のまま`);
+        }
+
+        const all = await summarizePendingBookmarks({
+          db, mode: 'inline', silent: true, onlyTweetIds, resummarizeAll: true,
+          callAi: async () => '要約',
+        });
+        assert.strictEqual(all.pending, 2, 'resummarizeAll は onlyTweetIds を無視して全件');
+        db.close();
+      });
+
       await runner.testAsync('summarizePendingBookmarks: 失敗行は NULL のまま、他行は成功', async () => {
         const db = new XBookmarksDb(':memory:');
         db.upsertBookmark({
@@ -2321,7 +2360,7 @@ body
         const ok = rows.find(r => r.tweet_id === 'ok')!;
         const fail = rows.find(r => r.tweet_id === 'fail')!;
         assert.strictEqual(ok.ai_summary, '要約結果');
-        assert.strictEqual(fail.ai_summary, null, '失敗は NULL のまま (次回 sync で再挑戦)');
+        assert.strictEqual(fail.ai_summary, null, '失敗は NULL のまま');
         db.close();
       });
 
@@ -2373,7 +2412,7 @@ body
         });
         const rows = db.listBookmarksForExport();
         // 既存要約は失われた (resummarizeAll の本来の意図通り) が、LLM 失敗なので NULL
-        // → 次回 sync で NULL 行として自動再挑戦される
+        // のまま残る (作り直すには --x-resummarize-all をもう一度)
         assert.strictEqual(rows[0].ai_summary, null);
         db.close();
       });
@@ -2569,7 +2608,7 @@ body
         db.close();
       });
 
-      await runner.testAsync('summarizePendingBookmarks (batch): 不正レスポンスのバッチは全件 NULL のまま (再挑戦可)', async () => {
+      await runner.testAsync('summarizePendingBookmarks (batch): 不正レスポンスのバッチは全件 NULL のまま', async () => {
         const db = new XBookmarksDb(':memory:');
         for (let i = 0; i < 5; i++) {
           db.upsertBookmark({
@@ -3325,6 +3364,57 @@ body
 
       const after = getDb().count();
       assert.strictEqual(after, before, 'dry-run でも upsertBookmark が走ると行数が増える (回帰)');
+    });
+
+    await runner.testAsync('保存後の要約は、今回 upsert した行だけに絞られる', async () => {
+      const { __test: interactiveInternals } = await import('../pipeline/interactive');
+      const { getDb } = await import('../x-bookmarks/db');
+      const v = fs.mkdtempSync(path.join(os.tmpdir(), 'vault-summary-scope-'));
+      const savedVaultRoot = peekVaultRoot();
+      const savedDbDir = process.env.PIPELINE_DB_DIR;
+      closeXBookmarksDb();
+      setVaultRoot(v);
+      delete process.env.PIPELINE_DB_DIR; // 上書き先 (実 DB の可能性) に書かない
+      const logs: string[] = [];
+      const originalLog = console.log;
+      try {
+        getDb().upsertBookmark({
+          tweetId: 'old',
+          url: 'https://x.com/foo/status/old',
+          tweetText: '過去の本文',
+          xFolderName: 'Test',
+          vaultPath: 'X_Bookmarks/Test',
+        });
+        console.log = (...args: unknown[]) => { logs.push(args.join(' ')); };
+        // 今回の行は本文を空にして、絞り込みが効いていれば AI を 1 回も呼ばない形にする。
+        await interactiveInternals.saveApprovedResults([
+          {
+            id: 1,
+            status: 'success',
+            url: 'https://x.com/foo/status/new',
+            policy: 'x_bookmark',
+            classification: { proposedPath: 'X_Bookmarks/Test', confidence: 1, isNewFolder: false, reasoning: 'test' },
+            articleContext: {
+              url: 'https://x.com/foo/status/new',
+              title: 't',
+              content: '',
+              textContent: '',
+              xTweetId: 'new',
+              xFolderName: 'Test',
+            } as any,
+          },
+        ], { xSummary: { provider: 'local', model: 'unused' } });
+      } finally {
+        console.log = originalLog;
+        closeXBookmarksDb();
+        setVaultRoot(savedVaultRoot);
+        if (savedDbDir !== undefined) process.env.PIPELINE_DB_DIR = savedDbDir;
+        fs.rmSync(v, { recursive: true, force: true });
+      }
+      const out = logs.join('\n');
+      assert.ok(out.includes('Indexed: new'), '今回の行は保存されている');
+      assert.ok(out.includes('今回の取り込み以外に、要約の無い bookmark が 1 件'), '過去の行は件数だけ出す');
+      assert.ok(!out.includes('で生成します'), '過去の行を AI へ送り始めない');
     });
 
     await runner.testAsync('dry-run: 非 X bookmark の saveMarkdown をスキップする (.md を書かない)', async () => {

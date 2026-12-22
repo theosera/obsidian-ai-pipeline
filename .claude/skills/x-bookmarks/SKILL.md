@@ -44,12 +44,15 @@ Key facts to remember:
   regeneration). Output is **always Japanese, 200 graphemes max, single
   line**. Provider plumbing reuses `classifier.ts::askAIText` via the new
   `AskAITextOverride { provider, model }` parameter (`taskType: 'fast'`).
-  Already-filled rows are skipped (`ai_summary IS NULL` filter). Use
+  Already-filled rows are skipped (`ai_summary IS NULL` filter), and a sync
+  only summarizes the rows it just saved (`onlyTweetIds`); older pending rows
+  are counted in the log but never sent. Use
   `pnpm start -- --x-bookmarks --x-resummarize-all` to clear and
   re-generate all summaries after a model / prompt change (works even
   with 0 new bookmarks — `runner.ts` reroutes the early-exit path
-  through `regenerateXBookmarkArtifacts`). Failed rows stay `NULL` and
-  are retried on next sync (best-effort, never throws).
+  through `regenerateXBookmarkArtifacts`). Failed rows stay `NULL`;
+  a later sync does not pick them up, so re-run with `--x-resummarize-all`
+  (best-effort, never throws).
 - **Dedicated provider/model selection (decoupled from `AI_PROVIDER`)**:
   X summary picker is **separate** from the classifier provider. Stored
   at `pipeline_config.json::xSummary` (`{ provider, model }`). First
@@ -66,7 +69,7 @@ Key facts to remember:
     `{"summaries": [...]}` JSON, processed sequentially. LM Studio's
     per-call overhead dominates, so batching is much faster overall.
     Batch is **all-or-nothing** — JSON parse failure / count mismatch
-    leaves the whole chunk `NULL` for next-sync retry (avoids partial
+    leaves the whole chunk `NULL` (avoids partial
     misalignment).
   - cloud (`anthropic` / `openai` / `gemini`) → **inline** mode:
     1 post = 1 call, 3-way concurrent. Cloud APIs benefit from

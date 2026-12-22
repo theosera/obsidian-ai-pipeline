@@ -85,6 +85,7 @@ async function saveApprovedResults(
     console.log('\n🚀 Approved! Proceeding to save files to Vault...');
   }
   let xBookmarkCount = 0;
+  const savedTweetIds = new Set<string>();
 
   for (const res of results) {
     if (!(res.status === 'success' && res.articleContext && res.classification)) continue;
@@ -118,6 +119,7 @@ async function saveApprovedResults(
             engagementReplies: ax.xReplies,
           });
           xBookmarkCount++;
+          savedTweetIds.add(ax.xTweetId!);
           console.log(` 🔖 Indexed: ${ax.xTweetId} → ${targetPath}`);
         } catch (dbErr: any) {
           console.warn(`   ⚠️  DB upsert 失敗 (続行): ${dbErr.message}`);
@@ -146,6 +148,7 @@ async function saveApprovedResults(
     await regenerateXBookmarkArtifacts({
       xSummary: options.xSummary,
       resummarizeAll: options.resummarizeAll,
+      onlyTweetIds: savedTweetIds,
     });
   } else if ((xBookmarkCount > 0 || options.resummarizeAll) && dry) {
     console.log('   [DRY-RUN] would regenerate X artifacts (AI summary + JSON + group MD)');
@@ -173,7 +176,11 @@ async function saveApprovedResults(
  * まで失われると Dataview 画面が古いままになるため)。
  */
 export async function regenerateXBookmarkArtifacts(
-  options: { xSummary?: XSummaryConfig; resummarizeAll?: boolean } = {}
+  options: {
+    xSummary?: XSummaryConfig;
+    resummarizeAll?: boolean;
+    onlyTweetIds?: ReadonlySet<string>;
+  } = {}
 ): Promise<void> {
   // xSummary は通常 `runXSummaryWizard` 経由で必ず埋まっているが、テストや
   // 直叩きで未指定の場合は DEFAULT_X_SUMMARY (= cloud Anthropic Haiku 5.5)
@@ -183,6 +190,7 @@ export async function regenerateXBookmarkArtifacts(
   try {
     const stats = await summarizePendingBookmarks({
       resummarizeAll: options.resummarizeAll,
+      onlyTweetIds: options.onlyTweetIds,
       provider: xSummary.provider,
       model: xSummary.model,
     });
