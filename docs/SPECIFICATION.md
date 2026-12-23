@@ -81,7 +81,7 @@ pipeline/
 ├── reports/              内部ログ（failed_onetab 等）
 ├── tsconfig.json
 ├── package.json
-├── scripts/              旧JS版アーカイブ（参照用・実行非推奨、詳細は scripts/README.md）
+├── scripts/              LLM-Sec 週次取込・配信と脅威レポートのビュー生成
 ├── utils/
 │   └── rename_vault.cjs  Vault 一括リネームユーティリティ
 └── docs/

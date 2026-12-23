@@ -39,7 +39,6 @@
 /pnpm-lock.yaml          @theosera
 /pnpm-workspace.yaml     @theosera
 /.npmrc                  @theosera
-/scripts/package.json    @theosera
 # pnpm の install hook。--ignore-pnpmfile を付けていないので、置かれるだけで
 # frozen-lockfile の検証より前にトップレベルコードが走る (実測)。まだ存在しない
 # ファイルだが、無所有だと owner レビュー無しで追加できる。
