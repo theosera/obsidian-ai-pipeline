@@ -27,6 +27,6 @@ onlyBuiltDependencies: []
 # '26.15.0', package.json engines ^24.15.0 || >=26.0.0). Newer majors type APIs
 # the running Node does not have.
 catalog:
-  typescript: ^7.0.2
+  typescript: ^7.1.2
   '@types/node': ^26.6.6
   tsx: ^4.23.16
