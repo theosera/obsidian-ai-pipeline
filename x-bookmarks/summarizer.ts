@@ -5,6 +5,8 @@
  *   - SQLite の `bookmarks.ai_summary` 列を埋めるバッチ処理
  *   - `--x-bookmarks` sync 末尾でインライン実行 (JSON エクスポート/ group MD 生成の前)
  *   - 既に埋まっている行はスキップ (`ai_summary IS NULL` のみ対象)
+ *   - sync からは、その回に取り込んだ行だけを要約する (`onlyTweetIds`)。過去に
+ *     貯まった未要約の行を、件数の確認なしに AI へ送らないため
  *   - `--x-resummarize-all` 指定時は事前に全件クリアしてから走る
  *
  * 出力仕様:
@@ -27,7 +29,8 @@
  *   ため per-tweet を維持する。
  *
  *   失敗時 (LLM null / JSON 不正 / 件数ミスマッチ) は当該行/バッチを NULL のまま
- *   残し次行/バッチに進む (要約は best-effort、次回 sync で自動再挑戦)。
+ *   残し次行/バッチに進む (要約は best-effort)。残った行は次回 sync の対象には
+ *   ならず、`--x-resummarize-all` で作り直す。
  */
 
 import { askAIText } from '../classifier';
@@ -121,6 +124,11 @@ interface SummarizeOptions {
    * 0 件だった場合に summary が消えるだけで再生成されない事故になる。
    */
   resummarizeAll?: boolean;
+  /**
+   * 要約の対象をこの tweet_id だけに絞る。未指定なら要約待ちの全行。
+   * `resummarizeAll` は「全件」の指示なので、併用時はこの絞り込みを無視する。
+   */
+  onlyTweetIds?: ReadonlySet<string>;
 }
 
 /** provider から実行モードを決定 (auto 解決)。 */
@@ -216,7 +224,7 @@ export function parseBatchResponse(raw: string, expectedCount: number): string[]
  * 複数ポストを 1 回の LLM 呼出で要約 (Local バッチ用)。
  *
  * 戻り値は items と同じ順序の配列。LLM 失敗 / JSON 不正 / 件数ミスマッチ時は
- * **全件 null** を返す (バッチ単位で best-effort 諦め → 次回 sync で再挑戦)。
+ * **全件 null** を返す (バッチ単位で best-effort 諦め、行は NULL のまま)。
  * 部分成功を許すと「どの要素が欠けたか」の対応付けが崩れるリスクがあるため
  * バッチ単位の all-or-nothing を採用。
  */
@@ -282,7 +290,17 @@ export async function summarizePendingBookmarks(
     }
   }
 
-  const pending = db.listPendingAiSummaries();
+  const allPending = db.listPendingAiSummaries();
+  const onlyTweetIds = options.resummarizeAll ? undefined : options.onlyTweetIds;
+  const pending = onlyTweetIds
+    ? allPending.filter(row => onlyTweetIds.has(row.tweet_id))
+    : allPending;
+  const outOfScope = allPending.length - pending.length;
+  if (outOfScope > 0 && !silent) {
+    console.log(
+      `🤖 今回の取り込み以外に、要約の無い bookmark が ${outOfScope} 件あります (AI へは送りません)。`
+    );
+  }
   const stats: SummarizeStats = { pending: pending.length, succeeded: 0, failed: 0 };
   if (pending.length === 0) {
     if (!silent) console.log('🤖 AI 要約待ちの bookmark はありません。');
