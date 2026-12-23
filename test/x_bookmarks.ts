@@ -37,14 +37,23 @@ import {
 } from '../x-bookmarks/session_registry';
 import { runSyncPhase, __test as syncInternals } from '../x-bookmarks/session_sync';
 import { __test as aiInternals, createInteractiveOrphanResolver } from '../x-bookmarks/session_ai';
-import { XBookmarksDb, getDb } from '../x-bookmarks/db';
+import { XBookmarksDb, closeDb as closeXBookmarksDb, getDb } from '../x-bookmarks/db';
 import Database from 'better-sqlite3';
 import { __test as authInternals } from '../x-bookmarks/auth_server';
 import { TestRunner, type TestSuiteResult } from './helpers';
 
+/** 表を消す前に呼ぶ。開いている DB が一時ディレクトリの外なら throw して消させない。 */
+function clearTempTable(table: 'bookmarks' | 'folder_sessions'): void {
+  const { db } = getDb() as unknown as { db: Database.Database };
+  const tmpRoot = path.resolve(os.tmpdir()) + path.sep;
+  assert.ok(path.resolve(db.name).startsWith(tmpRoot), '一時ディレクトリの外の DB の表は消さない');
+  db.exec(`DELETE FROM ${table}`);
+}
+
 export async function run(): Promise<TestSuiteResult> {
   const runner = new TestRunner();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vault-xbm-test-'));
+  closeXBookmarksDb(); // getDb() は開いた DB を使い回すので、前のスイートの分を閉じる
   setVaultRoot(tmpDir);
 
   try {
@@ -1487,7 +1496,7 @@ export async function run(): Promise<TestSuiteResult> {
      * folder_sessions が累積する。各テスト先頭で DELETE して隔離する。
      */
     function resetSessionsForSyncTest() {
-      (getDb() as any).db.exec('DELETE FROM folder_sessions');
+      clearTempTable('folder_sessions');
     }
 
     await runner.testAsync('X 側新規フォルダ → session 発行 + marker 作成', async () => {
@@ -3296,7 +3305,7 @@ body
       const { getDb } = await import('../x-bookmarks/db');
 
       // 事前: DB を空にする
-      (getDb() as any).db.exec('DELETE FROM bookmarks');
+      clearTempTable('bookmarks');
       const before = getDb().count();
 
       const prev = isDryRun();
