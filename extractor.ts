@@ -62,7 +62,7 @@ function normalizeAttributes(root: HTMLElement): void {
     for (const name of ['href', 'src']) {
       const value = el.getAttribute(name);
       if (value !== null) {
-        el.setAttribute(name, value.trim().replace(/[\s\x00-\x1f\x7f<>`\\]/g, (c) => encodeURIComponent(c)));
+        el.setAttribute(name, value.trim().replace(/[\s\x00-\x1f\x7f<>`\\]|%(?![0-9a-f]{2})/gi, (c) => encodeURIComponent(c)));
       }
     }
   }
@@ -77,8 +77,11 @@ const BLOCK_ELEMENTS: ReadonlySet<string> = new Set([
 /** コードブロックを含むリストを、どの項目も新しい行から始まる形にそろえる。 */
 function normalizeList(list: HTMLElement): void {
   for (const child of Array.from(list.childNodes)) {
-    // 項目の外に直に置かれた文字は、次の項目の印と同じ行になる。
-    if (BLOCK_ELEMENTS.has(child.nodeName) || !child.textContent?.trim()) continue;
+    // 項目の外に直に置かれた物 (文字・画像・リンクなど) は、次の項目の印と同じ行になる。
+    // そのままにするのは、何も書き出さない物と改行だけ。
+    const isText = child.nodeName === '#text';
+    if (isText ? !/[^ \t\r\n]/.test(child.nodeValue ?? '') : child.nodeName === '#comment' || child.nodeName === 'BR') continue;
+    if (BLOCK_ELEMENTS.has(child.nodeName)) continue;
     const item = list.ownerDocument.createElement('li');
     child.before(item);
     item.append(child);

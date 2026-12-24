@@ -185,7 +185,7 @@ export function run(): TestSuiteResult {
       const { content = '' } = extractAndConvert(page(html), PAGE_URL);
       assert.strictEqual(toDisplayOnlyMarkdown(content), content);
       const filler = 'This paragraph is ordinary article text, long enough for the reader to keep it.';
-      return content.replaceAll(filler, '').trim();
+      return content.replaceAll(filler, '').replace(/^\n+/, '').trimEnd();
     };
 
     runner.test('行の中のコードは 1 行のまま', () => {
@@ -232,11 +232,30 @@ export function run(): TestSuiteResult {
       assert.strictEqual(convert(`<blockquote>a<li>${pre}</li></blockquote>`), `> a\n> \n> ${block('> ')}`);
     });
 
+    runner.test('項目の前に字の無い物があっても、項目は新しい行から', () => {
+      const item = `<li><pre><code>${TAG}\n\ny</code></pre></li>`;
+      const loose: Array<[html: string, markdown: string]> = [
+        ['<img src="https://example.com/a.png">', '![](https://example.com/a.png)'],
+        ['<a href="https://example.com/"><img src="https://example.com/a.png"></a>', '[![](https://example.com/a.png)](https://example.com/)'],
+        ['<a href="https://example.com/"></a>', '[](https://example.com/)'],
+        ['&nbsp;', ''],
+      ];
+      for (const [html, markdown] of loose) {
+        for (const tag of ['ul', 'ol']) {
+          const lines = convert(`<${tag}>${html}${item}</${tag}>`).split('\n');
+          assert.match(lines.find((line) => line.includes('```')) ?? '', /^(?:\*|\d\.) {2,3}```$/, JSON.stringify([html, tag, lines]));
+          assert.ok(lines.some((line) => line.includes(markdown)), JSON.stringify([html, tag, lines]));
+        }
+      }
+    });
+
     runner.test('本文の字は、数式・コメント・打ち消し線の始まりにならない', () => {
       const out = convert('<p>$$ 5% %% %<span>%</span> $x ~~y~~ <code>$$ %%</code></p>');
       assert.strictEqual(out, '\\$\\$ 5% \\%\\% \\%\\% \\$x \\~\\~y\\~\\~ `$$ %%`');
       const image = convert('<p><img src="https://example.com/a.png" alt="a $$ %% b" title="5% $x"></p>');
       assert.strictEqual(image, '![a b](https://example.com/a.png "5% x")');
+      const link = convert('<p><a href="https://example.com/%%a%20b%E3">c</a></p>');
+      assert.strictEqual(link, '[c](https://example.com/%25%25a%20b%E3)');
     });
 
     runner.test('本文の字は表の記号にならない', () => {
