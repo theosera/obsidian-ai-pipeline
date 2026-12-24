@@ -175,6 +175,20 @@ export function ensureSafePath(proposedRelative: string): string {
 }
 
 /**
+ * 記事ノートの保存先フォルダを決める。`ensureSafePath` の結果のうち、`getVaultFolders` が
+ * 分類先として見せないフォルダ (先頭がドット / `__skills`) は Inbox に置き換える。
+ */
+export function ensureNoteFolder(proposedRelative: string): string {
+  const safePath = ensureSafePath(proposedRelative);
+  const reserved = safePath
+    .split(path.sep)
+    .some((segment) => segment.startsWith('.') || segment.trim().toLowerCase() === '__skills');
+  if (!reserved) return safePath;
+  console.error(`[Storage] 記事の保存先にできないフォルダです。${FALLBACK_PATH} に保存します`);
+  return FALLBACK_PATH;
+}
+
+/**
  * dry-run 対応のファイル移動。
  * isDryRun() が true の場合、ログ出力のみでファイルは移動しない。
  */
@@ -201,7 +215,7 @@ export function saveMarkdown(articleData: ArticleData, folderPath: string): stri
   const date = new Date();
 
   // パストラバーサル防止: AI出力パスを検証
-  const finalPath = ensureSafePath(folderPath);
+  const finalPath = ensureNoteFolder(folderPath);
 
   const fullDirPath = path.join(vaultRoot, finalPath);
 

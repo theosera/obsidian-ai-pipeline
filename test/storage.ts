@@ -152,6 +152,16 @@ export function run(): TestSuiteResult {
       );
     });
 
+    runner.test('分類先として見せないフォルダは Clippings/Inbox にフォールバック', () => {
+      const inbox = path.join(tmpDir, 'Clippings', 'Inbox');
+      for (const folder of ['.hidden', 'Engineer/.hidden/x', '%2ehidden', '__skills/context', '__Skills', 'a/__skills ']) {
+        const filePath = saveMarkdown({ url: 'https://example.com', title: 'Folder', content: 'x' }, folder);
+        assert.strictEqual(path.dirname(filePath), inbox, folder);
+      }
+      const kept = saveMarkdown({ url: 'https://example.com', title: 'Folder', content: 'x' }, 'Engineer/v1.2/my__skills');
+      assert.strictEqual(path.dirname(kept), path.join(tmpDir, 'Engineer', 'v1.2', 'my__skills'));
+    });
+
     runner.test('タイトルの "(ダブルクォート)" が YAML エスケープされる', () => {
       const article: ArticleData = {
         url: 'https://example.com',
