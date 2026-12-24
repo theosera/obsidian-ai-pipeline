@@ -1,0 +1,50 @@
+/**
+ * 外部由来の文字列を Vault の Markdown に載せる前の正規化。
+ *
+ * 取得したページ・LLM の出力は表示用の文字としてだけ扱う。ノートを書く側は本文に
+ * `toDisplayOnlyMarkdown`、1 行の欄 (題など) に `toSingleLine` を通す。
+ */
+
+/** 表示だけに使うコードブロックの言語名。ここに無い名前は `text` として扱う。 */
+const DISPLAY_LANGUAGES: ReadonlySet<string> = new Set([
+  'bash', 'c', 'c#', 'c++', 'console', 'cpp', 'cs', 'csharp', 'css', 'diff', 'docker',
+  'dockerfile', 'go', 'graphql', 'html', 'ini', 'java', 'javascript', 'js', 'json', 'jsonc',
+  'jsx', 'kotlin', 'lua', 'makefile', 'markdown', 'md', 'perl', 'php', 'plain', 'plaintext',
+  'powershell', 'py', 'python', 'r', 'rb', 'ruby', 'rust', 'scss', 'sh', 'shell', 'sql',
+  'swift', 'text', 'toml', 'ts', 'tsx', 'txt', 'typescript', 'xml', 'yaml', 'yml', 'zsh',
+]);
+
+const LINE_BREAKS = /\r\n?|[\u2028\u2029\u0085\v\f]/g;
+
+/** フェンスの開始になりうる記号列と、その行の残り。位置 (字下げ・引用・リスト) は問わない。 */
+const FENCE_RUN = /(`{3,}|~{3,})([^\n]*)/g;
+
+function normalizeFenceInfo(match: string, run: string, rest: string): string {
+  const info = rest.trim();
+  if (info === '') return match;
+  // バッククォートのフェンスは情報文字列にバッククォートを持てない (= インラインコード)。
+  if (run.startsWith('`') && info.includes('`')) return match;
+  if (DISPLAY_LANGUAGES.has(info.toLowerCase())) return match;
+  if (/^text\s/.test(info)) return match;
+  return `${run}text ${info}`;
+}
+
+/** ノート本文を、表示だけの Markdown にする。行の構成と読める字は保つ。 */
+export function toDisplayOnlyMarkdown(markdown: string): string {
+  return markdown
+    .replace(LINE_BREAKS, '\n')
+    .replace(FENCE_RUN, normalizeFenceInfo)
+    .replace(/^((?:[^\S\n]|[>*+-]|\d+[.)])*)(\$=|=(?![=>]))/gm, '$1\\$2')
+    .replace(/(`(?:\s|[>*+-])*)(\$=|=(?![=>]))/g, '$1\\$2')
+    .replace(/(>\s*)(\$=)/g, '$1\\$2')
+    .replace(/<%/g, '< %');
+}
+
+/** 改行・制御文字・見えない方向制御を 1 つの空白にまとめ、長さを `maxLength` 字までにする。 */
+export function toSingleLine(value: string, maxLength = 300): string {
+  const line = value
+    .replace(/[\s\x00-\x1f\x7f-\x9f\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g, ' ')
+    .trim();
+  const chars = Array.from(line);
+  return chars.length <= maxLength ? line : `${chars.slice(0, maxLength - 1).join('')}…`;
+}

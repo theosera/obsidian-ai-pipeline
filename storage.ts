@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { ArticleData } from './types';
 import { getVaultRoot, isDryRun } from './config';
+import { toDisplayOnlyMarkdown } from './utils/note_text';
 
 const FALLBACK_PATH = 'Clippings/Inbox';
 
@@ -278,7 +279,7 @@ export function saveMarkdown(articleData: ArticleData, folderPath: string): stri
 
   const frontmatter = `---
 title: "${escapeFrontmatter(articleData.title || '')}"
-source: "${articleData.url || ''}"
+source: "${(articleData.url || '').replace(/</g, '%3C')}"
 author:${siteLink}
 published: ${pubDate}
 created: ${today}
@@ -289,7 +290,7 @@ tags:
 
 `;
 
-  const body = frontmatter + (articleData.content || '');
+  const body = frontmatter + toDisplayOnlyMarkdown(articleData.content || '');
   fs.writeFileSync(resolvedFilePath, body, 'utf8');
   // A2: 保存できた URL を dedup 集合へ即反映 (本番経路の更新口)。
   // 集合未初期化なら no-op (次回 getKnownUrls が全走査で構築する)。
@@ -304,7 +305,8 @@ export function escapeFrontmatter(str: string): string {
     .replace(/"/g, '\\"')             // ダブルクォートをエスケープ
     .replace(/\n/g, ' ')              // 改行をスペースに変換（YAML構造破壊防止）
     .replace(/\r/g, '')               // CRを除去
-    .replace(/---/g, '\\-\\-\\-');    // YAMLセパレータを無害化
+    .replace(/---/g, '\\-\\-\\-')     // YAMLセパレータを無害化
+    .replace(/<%/g, '< %');           // 文字として表示する
 }
 
 let cachedFolders: string[] | null = null;
