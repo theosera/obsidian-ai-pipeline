@@ -429,11 +429,16 @@ export async function run(): Promise<TestSuiteResult> {
 
     await runner.testAsync('濁点の表記が違っても同じカテゴリとして扱う', async () => {
       const nfc = 'Notes/データ'.normalize('NFC');
-      await withVault(notesIn(nfc.normalize('NFD'), 19), () => {
-        const plan = planPromotions(batchOf(1, nfc.normalize('NFD')), {});
-        assert.strictEqual(plan.rules[nfc], 'monthly');
-        assert.strictEqual(plan.promotions[0]?.moves.length, 19);
-      });
+      const nfd = nfc.normalize('NFD');
+      // 表記の違う名前を同じフォルダとして開けるのは macOS だけ
+      for (const folder of process.platform === 'darwin' ? [nfc, nfd] : [nfc]) {
+        await withVault(notesIn(folder, 18), () => {
+          // 2 つの表記を合わせて初めて 20 件になる
+          const plan = planPromotions([...batchOf(1, nfd), ...batchOf(1, nfc)], {});
+          assert.deepStrictEqual(plan.rules, { [nfc]: 'monthly' });
+          assert.deepStrictEqual(plan.promotions.map((p) => p.moves.length), [18]);
+        });
+      }
     });
 
     await runner.testAsync('日付として読めない値は作成日で置く', async () => {
