@@ -7,7 +7,7 @@ import { __test as interactiveTest } from '../pipeline/interactive';
 import { generateReport } from '../pipeline/report';
 import { applyRouterPhase } from '../pipeline/runner';
 import { parseReportItems } from '../rescue-from-report';
-import { applyPromotions, getRoutedPath, loadFolderRules, planPromotions, stripDateSuffix } from '../router';
+import { activePromotions, applyPromotions, getRoutedPath, loadFolderRules, planPromotions, stripDateSuffix } from '../router';
 import { resetFoldersCache } from '../storage';
 import type { ProcessingResult } from '../types';
 import { TestRunner, type TestSuiteResult } from './helpers';
@@ -317,6 +317,39 @@ export async function run(): Promise<TestSuiteResult> {
         const plan = planPromotions(batchOf(2, 'Engineer/LLM'), {});
         applyPromotions(plan, batchOf(2, 'Notes/Other'));
         assert.deepStrictEqual(snapshot(vault), before);
+        assert.deepStrictEqual(activePromotions(plan, batchOf(2, 'Notes/Other')), []);
+        assert.deepStrictEqual(activePromotions(plan, batchOf(1, 'Engineer/LLM/2026-03')), plan.promotions);
+      });
+    });
+
+    await runner.testAsync('整理やルールの保存に失敗しても、承認した記事は保存する', async () => {
+      await withVault(notesIn('Engineer/LLM', 19), async (vault) => {
+        fs.mkdirSync(path.join(vault, '__skills/pipeline/folder_rules.json')); // 書き込めない状態にする
+        const results = batchOf(2, 'Engineer/LLM');
+        const promotionPlan = applyRouterPhase(results);
+        await interactiveTest.saveApprovedResults(results, { promotionPlan });
+        const saved = Object.keys(snapshot(vault)).filter((f) => f.includes('/New '));
+        assert.strictEqual(saved.length, 2, saved.join('\n'));
+      });
+    });
+
+    await runner.testAsync('空のフォルダを消せなくても、ルールは保存される', async () => {
+      const quarter = Object.fromEntries(
+        Object.entries(notesIn('Notes/A', 19)).map(([f, c]) => [f.replace('Notes/A/', 'Notes/A/2026-Q1/'), c])
+      );
+      await withVault(quarter, () => {
+        const results = batchOf(1, 'Notes/A');
+        const plan = planPromotions(results, { 'Notes/A': 'quarterly' });
+        const original = fs.rmdirSync;
+        fs.rmdirSync = () => {
+          throw new Error('busy');
+        };
+        try {
+          applyPromotions(plan, results);
+        } finally {
+          fs.rmdirSync = original;
+        }
+        assert.deepStrictEqual(loadFolderRules(), { 'Notes/A': 'monthly' });
       });
     });
 
@@ -359,7 +392,8 @@ export async function run(): Promise<TestSuiteResult> {
     });
 
     await runner.testAsync('日付でない空フォルダとリンクはそのまま', async () => {
-      await withVault({ ...notesIn('Notes/A', 19), 'Outside/x.md': 'x' }, (vault) => {
+      const files = { ...notesIn('Notes/A', 19), 'Notes/A/old.md': note('2025-01-10', 'old'), 'Outside/x.md': 'x' };
+      await withVault(files, (vault) => {
         fs.mkdirSync(path.join(vault, 'Notes/A/empty'));
         fs.symlinkSync(path.join(vault, 'Outside'), path.join(vault, 'Notes/A/2025-01'));
         fs.symlinkSync(path.join(vault, 'Outside/x.md'), path.join(vault, 'Notes/A/link.md'));
@@ -367,7 +401,8 @@ export async function run(): Promise<TestSuiteResult> {
         applyPromotions(planPromotions(results, {}), results);
         assert.ok(fs.existsSync(path.join(vault, 'Notes/A/empty')));
         assert.ok(fs.lstatSync(path.join(vault, 'Notes/A/link.md')).isSymbolicLink());
-        assert.strictEqual(fs.readFileSync(path.join(vault, 'Outside/x.md'), 'utf8'), 'x');
+        assert.deepStrictEqual(fs.readdirSync(path.join(vault, 'Outside')), ['x.md']);
+        assert.ok(fs.existsSync(path.join(vault, 'Notes/A/old.md')), 'リンク先の月のノートは元の場所に残る');
       });
     });
 

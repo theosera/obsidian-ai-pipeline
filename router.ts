@@ -172,17 +172,22 @@ function noteDate(filePath: string): string {
   return fs.statSync(filePath).birthtime.toISOString().split('T')[0];
 }
 
+/** 計画のうち、今の分類結果に残っているカテゴリの昇格。レビューで直した分類は外れる。 */
+export function activePromotions(plan: PromotionPlan, results: ProcessingResult[]): FolderPromotion[] {
+  const categories = new Set(
+    results
+      .filter((r) => r.status === 'success' && r.classification)
+      .map((r) => stripDateSuffix(r.classification!.proposedPath))
+  );
+  return plan.promotions.filter((p) => categories.has(p.category));
+}
+
 /**
  * 承認された結果に対応する昇格だけを実行し、ルールを永続化する。
  * 移動先に同じ名前のノートがあれば連番を付け、既存のノートは置き換えない。
  */
 export function applyPromotions(plan: PromotionPlan, approved: ProcessingResult[]): void {
-  const approvedCategories = new Set(
-    approved
-      .filter((r) => r.status === 'success' && r.classification)
-      .map((r) => stripDateSuffix(r.classification!.proposedPath))
-  );
-  const promotions = plan.promotions.filter((p) => approvedCategories.has(p.category));
+  const promotions = activePromotions(plan, approved);
   if (promotions.length === 0) return;
 
   if (isDryRun()) {
@@ -198,6 +203,8 @@ export function applyPromotions(plan: PromotionPlan, approved: ProcessingResult[
     for (const { source, targetDir } of moves) {
       try {
         fs.mkdirSync(targetDir, { recursive: true });
+        // 日付フォルダが symlink だと別の場所へ動くため、元の場所に残す
+        if (!fs.lstatSync(targetDir).isDirectory()) throw new Error(`移動先が通常のフォルダではありません: ${targetDir}`);
         safeRename(source, availablePath(targetDir, path.basename(source)));
       } catch (err: unknown) {
         console.error(`[Router] Failed to migrate file ${source}:`, err instanceof Error ? err.message : String(err));
@@ -212,8 +219,13 @@ export function applyPromotions(plan: PromotionPlan, approved: ProcessingResult[
 /** カテゴリ直下の、空になった日付サブフォルダだけを削除する。 */
 function removeEmptyDateFolders(categoryDir: string): void {
   for (const entry of readDirectory(categoryDir)) {
+    if (!entry.isDirectory() || !DATE_FOLDER.test(entry.name)) continue;
     const dir = path.join(categoryDir, entry.name);
-    if (entry.isDirectory() && DATE_FOLDER.test(entry.name) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+    try {
+      if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+    } catch (err: unknown) {
+      console.warn(`[Router] 空のフォルダを削除できません (続行): ${dir}`, err instanceof Error ? err.message : String(err));
+    }
   }
 }
 

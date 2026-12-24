@@ -9,7 +9,7 @@ import { exportAndWriteAllGroupPages } from '../x-bookmarks/group_page_writer';
 import { summarizePendingBookmarks } from '../x-bookmarks/summarizer';
 import { askQuestion, isPromptClosed } from './prompt';
 import { generateReport, reportLabelFor } from './report';
-import { applyPromotions, type PromotionPlan } from '../router';
+import { activePromotions, applyPromotions, type PromotionPlan } from '../router';
 
 /**
  * 分類結果に対する人間レビュー + 保存確定ループ。
@@ -90,7 +90,14 @@ async function saveApprovedResults(
   } else {
     console.log('\n🚀 Approved! Proceeding to save files to Vault...');
   }
-  if (options.promotionPlan) applyPromotions(options.promotionPlan, results);
+  if (options.promotionPlan) {
+    try {
+      applyPromotions(options.promotionPlan, results);
+    } catch (e: unknown) {
+      // 保存先は分類結果で決まっているので、整理に失敗しても承認された記事は保存する
+      console.error(` ❌ フォルダ整理に失敗 (保存は続行): ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
   let xBookmarkCount = 0;
   const savedTweetIds = new Set<string>();
 
@@ -251,7 +258,12 @@ async function editOneClassification(
 
   // 修正を反映したレポート .md を再書き出し。見出しのラベルは初回と同じにする
   // (X レポートが OneTab の見出しになると --rescue が X と見分けられない)。
-  const newReportMd = generateReport(results, tokenUsageMetrics, reportLabel, promotionPlan?.promotions);
+  const newReportMd = generateReport(
+    results,
+    tokenUsageMetrics,
+    reportLabel,
+    promotionPlan && activePromotions(promotionPlan, results)
+  );
   fs.writeFileSync(reportMdPath, newReportMd, 'utf8');
 }
 
