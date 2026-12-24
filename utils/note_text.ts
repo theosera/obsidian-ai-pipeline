@@ -69,10 +69,28 @@ export function escapeInlineMarkdown(value: string, maxLength?: number): string 
     .replace(/[\\`~[\]()<>$%*_]/g, '\\$&');
 }
 
-/** リンク先として Markdown に置けるように、区切りになる文字だけを百分率符号化する。 */
-export function encodeLinkDestination(url: string): string {
+/** リンク先に残す字: URL に使える記号・英数字と、日本語などの文字。ほかは百分率符号化する。 */
+const NOT_LINK_CHARACTER = /%(?![0-9a-f]{2})|[^\p{L}\p{M}\p{N}\-._~:/?#@!&'()*+,;=%]/giu;
+
+/** リンク先を、途中で切れない 1 語にそろえる。 */
+export function normalizeLinkCharacters(url: string): string {
   return url
     .trim()
-    .replace(/[\s\x00-\x1f\x7f<>`\\]/g, (c) => encodeURIComponent(c))
-    .replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29'));
+    .replace(/\p{Cs}/gu, '')
+    .replace(NOT_LINK_CHARACTER, (c) => encodeURIComponent(c));
+}
+
+/** リンク先として Markdown に置けるように、区切りになる括弧も符号化する。 */
+export function encodeLinkDestination(url: string): string {
+  return normalizeLinkCharacters(url).replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29'));
+}
+
+/**
+ * コードの字を、囲みに頼らない HTML にする。ふつうの字だけを残し、記号は文字参照で書くので、
+ * 前後に何があっても中の字は印として読まれない。
+ */
+export function toInertCode(code: string): string {
+  const text = code.replace(/^(\s*)(\$=|=(?![=>]))/, '$1\\$2');
+  const inert = text.replace(/[^\p{L}\p{M}\p{N} .,;'"()?/+!-]/gu, (c) => `&#${c.codePointAt(0)};`);
+  return `<code>${inert}</code>`;
 }

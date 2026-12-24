@@ -191,7 +191,8 @@ export function run(): TestSuiteResult {
     runner.test('行の中のコードは 1 行のまま', () => {
       for (const ch of [...SOFT_BREAKS, '&#13;', '\n']) {
         const out = convert(`<p>a <code>x${ch}${ch}${TAG}${ch}${ch}y</code> b</p>`);
-        assert.match(out, /^a `x {1,2}<b> {1,2}y` b$/, JSON.stringify([ch, out]));
+        assert.match(out, /^a <code>x {1,2}&#60;b&#62; {1,2}y<\/code> b$/, JSON.stringify([ch, out]));
+        assert.match(convert(`<p>a <code>x${ch}${ch}y</code> b</p>`), /^a `x {1,2}y` b$/);
       }
     });
 
@@ -204,9 +205,9 @@ export function run(): TestSuiteResult {
     });
 
     runner.test('隣り合うコードはつながらない', () => {
-      assert.strictEqual(convert(`<p>a <code>x</code><code>\`${TAG}</code> b</p>`), 'a `x` `` `<b> `` b');
-      assert.strictEqual(convert(`<p>a <span><code>x</code></span><code>\`${TAG}</code> b</p>`), 'a `x` `` `<b> `` b');
-      assert.strictEqual(convert('<p>a <code>x <code>y</code></code>, <code>z</code></p>'), 'a `` x `y` ``, `z`');
+      assert.strictEqual(convert('<p>a <code>x</code><code>`y</code> b</p>'), 'a `x` `` `y `` b');
+      assert.strictEqual(convert('<p>a <span><code>x</code></span><code>`y</code> b</p>'), 'a `x` `` `y `` b');
+      assert.strictEqual(convert('<p>a <code>x <code>y</code></code>, <code>z</code></p>'), 'a `x y`, `z`');
     });
 
     runner.test('行の中の要素に入ったコードブロックも、囲みは行の先頭から', () => {
@@ -261,7 +262,28 @@ export function run(): TestSuiteResult {
     runner.test('本文の字は表の記号にならない', () => {
       const out = convert(`<p>|<code>x|${TAG}</code>|<br>|---|---|<br>a :-: b</p>`);
       assert.strictEqual(/(?<!\\)\|/.test(out.replace(/`[^`]*`/g, '')), false, out);
-      assert.ok(out.includes('a \\:-\\: b'), out);
+      assert.strictEqual(convert('<p><span>:</span><span>--</span><span>:</span></p>'), ':\\-\\-:');
+      assert.strictEqual(convert('<p><b>a</b>: b - c :-: d</p>'), '**a**: b - c :-: d');
+    });
+
+    runner.test('タグの形を含むコードは、囲みに頼らず文字で書く', () => {
+      const cases: Array<[code: string, markdown: string]> = [
+        [`${TAG}x*y*`, '<code>&#60;b&#62;x&#42;y&#42;</code>'],
+        [`$= "${TAG}"`, '<code>&#92;&#36;&#61; "&#60;b&#62;"</code>'],
+        [`= "${TAG}"`, '<code>&#92;&#61; "&#60;b&#62;"</code>'],
+        [`x <code>${TAG}</code>`, '<code>x &#60;b&#62;</code>'],
+        ['a &gt; b &amp;&amp; c', '`a > b && c`'],
+      ];
+      for (const [code, markdown] of cases) assert.strictEqual(convert(`<p>a <code>${code}</code> b</p>`), `a ${markdown} b`);
+    });
+
+    runner.test('リンク先は、どの字が入っても 1 語のまま', () => {
+      const link = (href: string): string => convert(`<p><a href="${href}">t</a><code>$x</code></p>`);
+      for (const ch of [...SOFT_BREAKS, ' ', '&nbsp;', '\u3000', '$', '|', '`', '&lt;', '\\', '&quot;', '^', '{', '\u200b', '\u202e']) {
+        assert.match(link(`#a${ch}$b`), /^\[t\]\(#a[^\s$|`<\\"^{\u200b\u202e]*%24b\)`\$x`$/, JSON.stringify(ch));
+      }
+      assert.strictEqual(link('#a\ud800b'), '[t](#ab)`$x`');
+      assert.strictEqual(link('https://example.com/日本/a_(b)?c=%20&amp;d=1#e'), '[t](https://example.com/%E6%97%A5%E6%9C%AC/a_\\(b\\)?c=%20&d=1#e)`$x`');
     });
 
     runner.test('バッククォートの多いコードでも変換できる', () => {

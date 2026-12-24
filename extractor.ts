@@ -2,21 +2,24 @@ import { Readability } from '@mozilla/readability';
 import { JSDOM } from 'jsdom';
 import TurndownService from 'turndown';
 import { ArticleData } from './types';
-import { normalizeLineBreaks, toSingleLine } from './utils/note_text';
+import { normalizeLineBreaks, normalizeLinkCharacters, toInertCode, toSingleLine } from './utils/note_text';
 
 const turndownService = new TurndownService({
   headingStyle: 'atx',
   codeBlockStyle: 'fenced'
 });
 
-// 既定の escape が残す記号も文字どおりにする。表 (`|` と `:-`)・数式 (`$`)・コメント (`%%`) は、
+// 既定の escape が残す記号も文字どおりにする。表 (`|`)・数式 (`$`)・コメント (`%%`) は、
 // 始まるとコードの囲みより先に読まれることがある。`%` は、続くか、隣の要素とつながりうる時だけ。
+// `-` と `:` だけの行は、隣の要素とつながると表や見出しの線になる。
 const escapeText = turndownService.escape.bind(turndownService);
 turndownService.escape = (text: string): string =>
   text.replace(/[^~<|$]+|[~<|$]/g, (part) =>
     /^[~<|$]$/.test(part)
       ? `\\${part}`
-      : escapeText(part).replace(/:(?=-)|(?<=-):|^%|%$|%(?=%)|(?<=%)%/g, '\\$&')
+      : escapeText(part)
+          .replace(/^%|%$|%(?=%)|(?<=%)%/g, '\\$&')
+          .replace(/^[-:\\ \t]+$/gm, (line) => line.replace(/\\?-/g, '\\-'))
   );
 
 /** コードの中のどの位置のバッククォートの並びよりも長い囲み。 */
@@ -31,9 +34,11 @@ const CODE_EDGE = '\0';
 
 turndownService.addRule('inlineCode', {
   filter: 'code',
-  replacement: (content) => {
-    const code = content.replaceAll(CODE_EDGE, '').replace(/\r\n?|\n/g, ' ');
+  replacement: (content, node) => {
+    if (node.parentElement?.closest('code')) return content;
+    const code = content.replace(/\r\n?|\n/g, ' ');
     if (code === '') return '';
+    if (code.includes('<')) return toInertCode(code);
     const fence = codeFence(code, 1);
     const spaced = code.startsWith(' ') && code.endsWith(' ') && code.trim() !== '';
     const pad = spaced || code.startsWith('`') || code.endsWith('`') ? ' ' : '';
@@ -55,14 +60,14 @@ function normalizeAttributes(root: HTMLElement): void {
   for (const el of root.querySelectorAll('[alt], [title]')) {
     for (const name of ['alt', 'title']) {
       const value = el.getAttribute(name);
-      if (value !== null) el.setAttribute(name, toSingleLine(value.replace(/[<>`[\]\\$]|%{2,}/g, ' ')));
+      if (value !== null) el.setAttribute(name, toSingleLine(value.replace(/[<>`[\]\\$|~^{}]|%{2,}/g, ' ')));
     }
   }
   for (const el of root.querySelectorAll('[href], [src]')) {
     for (const name of ['href', 'src']) {
       const value = el.getAttribute(name);
       if (value !== null) {
-        el.setAttribute(name, value.trim().replace(/[\s\x00-\x1f\x7f<>`\\]|%(?![0-9a-f]{2})/gi, (c) => encodeURIComponent(c)));
+        el.setAttribute(name, normalizeLinkCharacters(value));
       }
     }
   }
