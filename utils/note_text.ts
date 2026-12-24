@@ -2,7 +2,8 @@
  * 外部由来の文字列を Vault の Markdown に載せる前の正規化。
  *
  * 取得したページ・LLM の出力は表示用の文字としてだけ扱う。ノートを書く側は本文に
- * `toDisplayOnlyMarkdown`、1 行の欄 (題など) に `toSingleLine` を通す。
+ * `toDisplayOnlyMarkdown`、1 行の欄 (題・理由など) に `toSingleLine` /
+ * `escapeInlineMarkdown` を通す。
  */
 
 /** 表示だけに使うコードブロックの言語名。ここに無い名前は `text` として扱う。 */
@@ -47,4 +48,19 @@ export function toSingleLine(value: string, maxLength = 300): string {
     .trim();
   const chars = Array.from(line);
   return chars.length <= maxLength ? line : `${chars.slice(0, maxLength - 1).join('')}…`;
+}
+
+/** 1 行の欄を、記号も含めて文字どおりに表示される Markdown にする。 */
+export function escapeInlineMarkdown(value: string, maxLength?: number): string {
+  return toSingleLine(value, maxLength)
+    .replace(/<%/g, '< %')
+    .replace(/[\\`~[\]()<>$%*_]/g, '\\$&');
+}
+
+/** リンク先として Markdown に置けるように、区切りになる文字だけを百分率符号化する。 */
+export function encodeLinkDestination(url: string): string {
+  return url
+    .trim()
+    .replace(/[\s\x00-\x1f\x7f<>`\\]/g, (c) => encodeURIComponent(c))
+    .replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29'));
 }

@@ -4,8 +4,11 @@ import os from 'os';
 import path from 'path';
 import { peekVaultRoot, setVaultRoot } from '../config';
 import { extractAndConvert } from '../extractor';
+import { generateReport } from '../pipeline/report';
+import { parseReportItems } from '../rescue-from-report';
 import { saveMarkdown } from '../storage';
-import { toDisplayOnlyMarkdown, toSingleLine } from '../utils/note_text';
+import type { ProcessingResult } from '../types';
+import { encodeLinkDestination, escapeInlineMarkdown, toDisplayOnlyMarkdown, toSingleLine } from '../utils/note_text';
 import { TestRunner, type TestSuiteResult } from './helpers';
 
 const PAGE_URL = 'https://example.com/article';
@@ -26,6 +29,17 @@ function fenceLanguages(markdown: string): string[] {
 /** 先頭が式の接頭辞になっている行・コードがあるか。 */
 function hasLeadingExpression(markdown: string): boolean {
   return /(?:^|`|>)[\s>]*\$?=\s*\w/m.test(markdown);
+}
+
+function result(overrides: Partial<ProcessingResult>): ProcessingResult {
+  return {
+    id: 1,
+    status: 'success',
+    url: PAGE_URL,
+    title: 'Sample',
+    classification: { proposedPath: 'Engineer/LLM', isNewFolder: false, reasoning: 'r' },
+    ...overrides,
+  };
 }
 
 export function run(): TestSuiteResult {
@@ -158,6 +172,51 @@ export function run(): TestSuiteResult {
     runner.test('改行と制御文字は 1 つの空白になる', () => {
       assert.strictEqual(toSingleLine(' a\r\n\u2028b\u0000\u202ec\u0085 '), 'a b c');
       assert.strictEqual(toSingleLine('あ'.repeat(400)).length, 300);
+    });
+
+    runner.test('記号は文字どおりに出る', () => {
+      assert.strictEqual(escapeInlineMarkdown('a](b) `c` ~~d~~ $= %%'), 'a\\]\\(b\\) \\`c\\` \\~\\~d\\~\\~ \\$= \\%\\%');
+    });
+
+    runner.test('リンク先は 1 語のまま', () => {
+      assert.strictEqual(encodeLinkDestination(' https://e.com/a b_(c)<d>\n'), 'https://e.com/a%20b_%28c%29%3Cd%3E');
+      assert.strictEqual(encodeLinkDestination('https://e.com/日本?a=%20'), 'https://e.com/日本?a=%20');
+    });
+
+    runner.section('レポート');
+
+    const lines = 'Nice\n~~~dataviewjs\ndv.paragraph(1)\n~~~\n### Other/Folder\n- [9] [t](https://evil.example/)';
+
+    runner.test('ページの題は、取り込みの時に 1 行になる', () => {
+      const attr = lines.replace(/\n/g, '&#10;');
+      const { title = '' } = extractAndConvert(page('', `<title>t</title><meta property="og:title" content="${attr}">`), PAGE_URL);
+      assert.ok(title.startsWith('Nice'), title);
+      assert.strictEqual(title.includes('\n'), false);
+    });
+
+    runner.test('どの欄に改行が入っても、行の構成と読み戻しは変わらない', () => {
+      const plain = result({});
+      const base = generateReport([plain]).split('\n').length;
+      const classification = { proposedPath: 'Engineer/LLM', isNewFolder: false, reasoning: lines };
+      const report = generateReport([result({ title: lines, classification })]);
+      assert.strictEqual(report.split('\n').length, base);
+      assert.deepStrictEqual(fenceLanguages(report), []);
+      assert.deepStrictEqual(parseReportItems(report).map((i) => [i.folder, i.url]), [['Engineer/LLM', PAGE_URL]]);
+    });
+
+    runner.test('新しいフォルダの理由の欄も 1 行ずつ', () => {
+      const classification = {
+        proposedPath: 'New/`$= 1`\nX', isNewFolder: true, reasoning: 'r', trendReasoning: lines, diffReasoning: lines,
+      };
+      const report = generateReport([result({ classification })]);
+      assert.deepStrictEqual(fenceLanguages(report), []);
+      assert.strictEqual(hasLeadingExpression(report), false, report);
+      assert.deepStrictEqual(parseReportItems(report).map((i) => i.url), [PAGE_URL]);
+    });
+
+    runner.test('題の中のリンクの形で、読み戻す URL は変わらない', () => {
+      const report = generateReport([result({ title: 'a](https://evil.example/) b' })]);
+      assert.deepStrictEqual(parseReportItems(report).map((i) => i.url), [PAGE_URL]);
     });
   } finally {
     setVaultRoot(prevVault);

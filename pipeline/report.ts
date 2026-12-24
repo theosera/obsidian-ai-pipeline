@@ -1,6 +1,7 @@
 import { getVaultFolders } from '../storage';
 import { stripDateSuffix } from '../router';
 import { ProcessingResult } from '../types';
+import { encodeLinkDestination, escapeInlineMarkdown, toSingleLine } from '../utils/note_text';
 
 /**
  * 分類結果の Markdown レポート生成。
@@ -117,24 +118,26 @@ export function generateReport(
 
   for (const [folder, items] of Object.entries(groups)) {
     const isNew = items[0].classification!.isNewFolder;
-    report += `### ${folder} ${isNew ? '✨(新規提案)' : ''}\n`;
+    // rescue-from-report.ts が見出しからフォルダを読み戻すため、escape はせず 1 行にそろえる
+    const folderLine = toSingleLine(folder.replace(/[`<>]/g, ''), 500);
+    report += `### ${folderLine} ${isNew ? '✨(新規提案)' : ''}\n`;
 
     // For new folders, add reasoning block at the top
     if (isNew) {
       if (items[0].classification!.trendReasoning)
-        report += `> **対応トレンド**: ${items[0].classification!.trendReasoning}\n`;
+        report += `> **対応トレンド**: ${escapeInlineMarkdown(items[0].classification!.trendReasoning, 1000)}\n`;
       if (items[0].classification!.diffReasoning)
-        report += `> **既存との違い**: ${items[0].classification!.diffReasoning}\n\n`;
+        report += `> **既存との違い**: ${escapeInlineMarkdown(items[0].classification!.diffReasoning, 1000)}\n\n`;
     }
 
     for (const item of items) {
       const reviewBadge = item.policy === 'public_review' ? ' ⚠️[要完全性チェック]' : '';
       // Markdown link を壊さないようタイトルと URL をエスケープ
-      const safeTitle = (item.title || 'No Title').replace(/[\[\]]/g, (c) => `\\${c}`);
-      const safeUrl = (item.url || '').replace(/[()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+      const safeTitle = escapeInlineMarkdown(item.title || 'No Title');
+      const safeUrl = encodeLinkDestination(item.url || '');
       report += `- [${item.id}] [${safeTitle}](${safeUrl})${reviewBadge}\n`;
       if (item.classification!.reasoning && !isNew) {
-        report += `  - *理由: ${item.classification!.reasoning}*\n`;
+        report += `  - *理由: ${escapeInlineMarkdown(item.classification!.reasoning, 1000)}*\n`;
       }
     }
     report += `\n`;
