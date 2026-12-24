@@ -198,10 +198,25 @@ export function run(): TestSuiteResult {
 
     runner.test('リストと引用の中のコードブロックは、どの行も字下げ・印を持つ', () => {
       for (const ch of [...SOFT_BREAKS, '&#13;', '\n']) {
-        const pre = `<pre><code>x${ch}${TAG}${ch}y</code></pre>`;
-        assert.strictEqual(convert(`<ul><li>${pre}</li></ul>`), '*   ```\n    x\n    <b>\n    y\n    ```', JSON.stringify(ch));
-        assert.strictEqual(convert(`<blockquote>${pre}</blockquote>`), '> ```\n> x\n> <b>\n> y\n> ```', JSON.stringify(ch));
+        const pre = `<pre><code>x${ch}b${ch}y</code></pre>`;
+        assert.strictEqual(convert(`<ul><li>${pre}</li></ul>`), '*   ```\n    x\n    b\n    y\n    ```', JSON.stringify(ch));
+        assert.strictEqual(convert(`<blockquote>${pre}</blockquote>`), '> ```\n> x\n> b\n> y\n> ```', JSON.stringify(ch));
       }
+    });
+
+    runner.test('リストの中のタグを含むコードブロックは、リストの形によらず文字で書く', () => {
+      const pre = `<pre><code>${TAG}x\n\n  *y* &amp;lt; \`z\`\n</code></pre>`;
+      const inert = '<pre><code>&#60;b&#62;x\n    &#32;\n      &#42;y&#42; &#38;lt; &#96;z&#96;</code></pre>';
+      assert.strictEqual(convert(`<ul><li>${pre}</li></ul>`), `*   ${inert}`);
+      assert.strictEqual(convert(`<ol><li>a${pre}b</li></ol>`), `1.  a\n    \n    ${inert}\n    \n    b`);
+      for (const lead of ['', '<wbr> x', '<img src="https://example.com/a.png"> x', '&nbsp;x', '<b> x</b>', '<br>x', '<hr>']) {
+        for (const [open, close] of [['<ul>', '</ul>'], ['<ol>', '</ol>'], ['<ol start="7">', '</ol>'], ['<blockquote><ul>', '</ul></blockquote>']]) {
+          const out = convert(`<ul><li>${lead}${open}<li>${pre}</li>${close}</li></ul>`);
+          assert.strictEqual(/<(?!\/?(?:pre|code)>)/.test(out), false, JSON.stringify([lead, open, out]));
+          assert.ok(out.includes('&#60;b&#62;x'), out);
+        }
+      }
+      assert.strictEqual(convert(`<blockquote>${pre}</blockquote>`), '> ```\n> <b>x\n> \n>   *y* &lt; `z`\n> ```');
     });
 
     runner.test('隣り合うコードはつながらない', () => {
@@ -211,18 +226,18 @@ export function run(): TestSuiteResult {
     });
 
     runner.test('行の中の要素に入ったコードブロックも、囲みは行の先頭から', () => {
-      const pre = `<pre><code> x\n\n${TAG}</code></pre>`;
+      const pre = `<pre><code> x\n\nb</code></pre>`;
       for (const [open, close] of [['<span>', '</span>'], ['<em>', '</em>'], ['<strong>', '</strong>'], ['<code>', '</code>']]) {
         const out = convert(`<ul><li>a${open}${pre}${close}b</li></ul>`);
-        assert.strictEqual(out, '*   a\n    \n    ```\n     x\n    \n    <b>\n    ```\n    \n    b', `${open} ${JSON.stringify(out)}`);
+        assert.strictEqual(out, '*   a\n    \n    ```\n     x\n    \n    b\n    ```\n    \n    b', `${open} ${JSON.stringify(out)}`);
       }
       const quoted = convert(`<ul><li>a<span><blockquote>${pre}</blockquote></span>b</li></ul>`);
-      assert.strictEqual(quoted, '*   a\n    \n    > ```\n    >  x\n    > \n    > <b>\n    > ```\n    \n    b');
+      assert.strictEqual(quoted, '*   a\n    \n    > ```\n    >  x\n    > \n    > b\n    > ```\n    \n    b');
     });
 
     runner.test('リストの中のコードブロックは、項目の先頭か新しい行から', () => {
-      const pre = `<pre><code>${TAG}\n\ny</code></pre>`;
-      const block = (indent: string): string => ['```', '<b>', '', 'y', '```'].join(`\n${indent}`);
+      const pre = `<pre><code>b\n\ny</code></pre>`;
+      const block = (indent: string): string => ['```', 'b', '', 'y', '```'].join(`\n${indent}`);
       for (const start of ['-1', '1.5', 'x', '1234567890']) {
         assert.strictEqual(convert(`<ol start="${start}"><li>${pre}</li></ol>`), `1.  ${block('    ')}`, start);
       }
@@ -234,7 +249,7 @@ export function run(): TestSuiteResult {
     });
 
     runner.test('項目の前に字の無い物があっても、項目は新しい行から', () => {
-      const item = `<li><pre><code>${TAG}\n\ny</code></pre></li>`;
+      const item = `<li><pre><code>b\n\ny</code></pre></li>`;
       const loose: Array<[html: string, markdown: string]> = [
         ['<img src="https://example.com/a.png">', '![](https://example.com/a.png)'],
         ['<a href="https://example.com/"><img src="https://example.com/a.png"></a>', '[![](https://example.com/a.png)](https://example.com/)'],

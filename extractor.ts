@@ -2,7 +2,7 @@ import { Readability } from '@mozilla/readability';
 import { JSDOM } from 'jsdom';
 import TurndownService from 'turndown';
 import { ArticleData } from './types';
-import { normalizeLineBreaks, normalizeLinkCharacters, toInertCode, toSingleLine } from './utils/note_text';
+import { normalizeLineBreaks, normalizeLinkCharacters, toInertCode, toInertCodeBlock, toSingleLine } from './utils/note_text';
 
 const turndownService = new TurndownService({
   headingStyle: 'atx',
@@ -50,6 +50,8 @@ turndownService.addRule('fencedCode', {
   filter: (node) => node.nodeName === 'PRE' && node.firstChild?.nodeName === 'CODE',
   replacement: (_content, node) => {
     const code = (node.firstChild?.textContent ?? '').replace(/\n$/, '');
+    // リストの中では、字下げが 1 つずれるだけで囲みが効かなくなる。
+    if (code.includes('<') && node.parentElement?.closest('li')) return `\n\n${toInertCodeBlock(code)}\n\n`;
     const fence = codeFence(code, 3);
     return `\n\n${fence}\n${code}\n${fence}\n\n`;
   },

@@ -91,6 +91,11 @@ export function encodeLinkDestination(url: string): string {
  */
 export function toInertCode(code: string): string {
   const text = code.replace(/^(\s*)(\$=|=(?![=>]))/, '$1\\$2');
-  const inert = text.replace(/[^\p{L}\p{M}\p{N} .,;'"()?/+!-]/gu, (c) => `&#${c.codePointAt(0)};`);
+  const inert = text.replace(/[^\p{L}\p{M}\p{N}\n .,;'"()?/+!-]/gu, (c) => `&#${c.codePointAt(0)};`);
   return `<code>${inert}</code>`;
+}
+
+/** 複数行のコードを、囲みに頼らない HTML にする。空の行で HTML の塊が終わらないように、空白を 1 つ置く。 */
+export function toInertCodeBlock(code: string): string {
+  return `<pre>${toInertCode(code)}</pre>`.replace(/^[ \t]*$/gm, '$&&#32;');
 }
