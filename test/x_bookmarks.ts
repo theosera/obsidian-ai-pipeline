@@ -66,6 +66,10 @@ export async function run(): Promise<TestSuiteResult> {
       assert.strictEqual(sanitizeFolderName(''), '_Unfiled');
     });
 
+    runner.test('. と .. は _Unfiled', () => {
+      for (const name of ['.', '..', ' .. ', '.\x00.']) assert.strictEqual(sanitizeFolderName(name), '_Unfiled', name);
+    });
+
     runner.test('パスセパレータ / は - に置換', () => {
       assert.strictEqual(sanitizeFolderName('a/b\\c'), 'a-b-c');
     });

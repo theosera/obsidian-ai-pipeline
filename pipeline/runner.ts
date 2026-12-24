@@ -4,7 +4,7 @@ import path from 'path';
 import { closeBrowser } from '../fetcher';
 import { getKnownUrls, updateVaultTreeSnapshot } from '../storage';
 import { tokenUsageMetrics } from '../classifier';
-import { loadFolderRules, updateThresholds, getRoutedPath } from '../router';
+import { loadFolderRules, planPromotions, getRoutedPath, type PromotionPlan } from '../router';
 import { getVaultRoot, getXBookmarksBaseFolder, isDryRun } from '../config';
 import { ProcessingResult, PipelineConfig } from '../types';
 import { ParsedCliArgs } from '../cli';
@@ -171,16 +171,17 @@ export async function runPipeline(args: ParsedCliArgs, config?: PipelineConfig):
   }
 
   // === 5. Router phase ===
-  applyRouterPhase(results);
+  const promotionPlan = applyRouterPhase(results);
 
   // === 6. レポート生成 + 対話レビュー ===
   const reportLabel = reportLabelFor(args.xBookmarks);
   const reportPath = path.join(REPORTS_DIR, `${reportLabel}分類結果レポート-${dateStr}.md`);
-  fs.writeFileSync(reportPath, generateReport(results, tokenUsageMetrics, reportLabel), 'utf8');
+  fs.writeFileSync(reportPath, generateReport(results, tokenUsageMetrics, reportLabel, promotionPlan.promotions), 'utf8');
   await interactiveReviewLoop(results, reportPath, {
     resummarizeAll: args.xResummarizeAll,
     xSummary: config?.xSummary,
     isXBookmarks: args.xBookmarks,
+    promotionPlan,
   });
 }
 
@@ -326,20 +327,21 @@ export function writeFailureLog(
 /**
  * 各 result の proposedPath をベースカテゴリとみなし、router の閾値判定に基づいて
  * /YYYY-Qn または /YYYY-MM の日付サブフォルダを付与する。Router rule が 'none' の
- * カテゴリはそのまま。閾値昇格した場合は folder_rules.json も router 内で更新される。
+ * カテゴリはそのまま。閾値昇格は計画だけを返し、ノートの移動と folder_rules.json の更新は
+ * レビューで承認された後に `applyPromotions` が行う。
  */
-function applyRouterPhase(results: ProcessingResult[]): void {
-  const currentRules = loadFolderRules();
-  const updatedRules = updateThresholds(results, currentRules);
+export function applyRouterPhase(results: ProcessingResult[]): PromotionPlan {
+  const plan = planPromotions(results, loadFolderRules());
 
   for (const res of results) {
     if (res.status === 'success' && res.classification && res.articleContext) {
       const baseCat = res.classification.proposedPath;
       const pubDate = res.articleContext.date;
-      const finalRoutedPath = getRoutedPath(baseCat, pubDate, updatedRules);
+      const finalRoutedPath = getRoutedPath(baseCat, pubDate, plan.rules);
       // proposedPath を上書きすることで、レポート生成・対話 UI とも
       // 新しい (日付付き) パスで一貫して動作する
       res.classification.proposedPath = finalRoutedPath;
     }
   }
+  return plan;
 }
