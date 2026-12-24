@@ -1,5 +1,5 @@
 import { getVaultFolders } from '../storage';
-import { stripDateSuffix } from '../router';
+import { stripDateSuffix, type FolderPromotion } from '../router';
 import { ProcessingResult } from '../types';
 
 /**
@@ -64,7 +64,8 @@ export function reportLabelFor(isXBookmarks?: boolean): 'X-Bookmarks' | 'OneTab'
 export function generateReport(
   results: ProcessingResult[],
   usageData: Record<string, { input: number; output: number }> = {},
-  reportLabel = 'OneTab'
+  reportLabel = 'OneTab',
+  promotions: FolderPromotion[] = []
 ): string {
   const successResults = results.filter((r) => r.status === 'success');
   const vaultFolders = getVaultFolders();
@@ -102,6 +103,16 @@ export function generateReport(
       report += rates ? `(約 $${modelCost.toFixed(4)})\n` : `(Local or Rate Unknown)\n`;
     }
     report += `\n**💰 Total Estimated Cost: $${totalCost.toFixed(4)}**\n\n`;
+  }
+
+  const moving = promotions.filter((p) => p.moves.length > 0);
+  if (moving.length > 0) {
+    report += `## 🔄 フォルダ整理の予定\n`;
+    report += `承認 (y) の後に、既存ノートを日付フォルダへ移動します。q なら何も動きません。\n`;
+    for (const { category, rule, moves } of moving) {
+      report += `- **${category}** (${rule}): ${moves.length}件\n`;
+    }
+    report += `\n`;
   }
 
   report += `## 📁 分類結果詳細\n\n`;

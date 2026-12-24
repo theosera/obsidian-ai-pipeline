@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
 import { loadConfig, applyConfigToEnv, isDryRun, setDryRun, getVaultRoot } from './config.js';
-import { safeRename } from './storage.js';
+import { availablePath, safeRename } from './storage.js';
 import { readAnthropicText, describeAnthropicFailure } from './anthropic_text.js';
 import { noReasoningFor } from './openai_params.js';
 
@@ -226,7 +226,7 @@ async function main() {
       const archiveDir = path.join(targetDir, '_Archive');
       if (!isDryRun() && !fs.existsSync(archiveDir)) fs.mkdirSync(archiveDir);
       for (const f of fileData) {
-        safeRename(f.path, path.join(archiveDir, f.name));
+        safeRename(f.path, availablePath(archiveDir, f.name));
       }
       if (isDryRun()) {
         console.log(`🔍 [DRY-RUN] ${fileData.length} 件のファイルの退避をシミュレーションしました。`);

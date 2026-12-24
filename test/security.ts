@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { setVaultRoot, getVaultRoot, setDryRun, isDryRun } from '../config';
-import { ensureSafePath, safeRename } from '../storage';
+import { availablePath, ensureSafePath, safeRename } from '../storage';
 import { TestRunner, type TestSuiteResult } from './helpers';
 
 export function run(): TestSuiteResult {
@@ -151,6 +151,24 @@ export function run(): TestSuiteResult {
       assert.strictEqual(fs.existsSync(srcFile), false, 'ソースファイルは移動済み');
       assert.strictEqual(fs.existsSync(destFile), true, '移動先にファイルが存在するべき');
 
+      fs.unlinkSync(destFile);
+    });
+
+    runner.test('移動先に別のファイルがあれば、どちらも変えずに止まる', () => {
+      setDryRun(false);
+      const srcFile = path.join(tmpDir, 'taken_src.md');
+      const destFile = path.join(tmpDir, 'taken_dest.md');
+      fs.writeFileSync(srcFile, 'src');
+      fs.writeFileSync(destFile, 'dest');
+
+      assert.throws(() => safeRename(srcFile, destFile), /同じ名前のファイル/);
+      assert.strictEqual(fs.readFileSync(srcFile, 'utf8'), 'src');
+      assert.strictEqual(fs.readFileSync(destFile, 'utf8'), 'dest');
+      assert.strictEqual(availablePath(tmpDir, 'taken_dest.md'), path.join(tmpDir, 'taken_dest_2.md'));
+
+      safeRename(srcFile, path.join(tmpDir, 'TAKEN_SRC.md')); // 同じファイルの大文字小文字だけの改名は通る
+      assert.ok(fs.readdirSync(tmpDir).includes('TAKEN_SRC.md'));
+      fs.unlinkSync(path.join(tmpDir, 'TAKEN_SRC.md'));
       fs.unlinkSync(destFile);
     });
   } finally {

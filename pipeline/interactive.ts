@@ -9,12 +9,13 @@ import { exportAndWriteAllGroupPages } from '../x-bookmarks/group_page_writer';
 import { summarizePendingBookmarks } from '../x-bookmarks/summarizer';
 import { askQuestion, isPromptClosed } from './prompt';
 import { generateReport, reportLabelFor } from './report';
+import { applyPromotions, type PromotionPlan } from '../router';
 
 /**
  * 分類結果に対する人間レビュー + 保存確定ループ。
  *
  * 3 つのコマンド:
- *   [y] Approve: 全件を Vault に保存。X ブックマーク由来なら SQLite メタキャッシュにも upsert
+ *   [y] Approve: 予定されたフォルダ整理を実行し、全件を Vault に保存。X ブックマーク由来なら SQLite メタキャッシュにも upsert
  *   [e] Edit:    ID 指定で個別の proposedPath を手動修正。修正後レポートも再生成
  *   [q] Quit:    何も保存せず終了
  *
@@ -26,7 +27,12 @@ import { generateReport, reportLabelFor } from './report';
 export async function interactiveReviewLoop(
   results: ProcessingResult[],
   reportMdPath: string,
-  options: { resummarizeAll?: boolean; xSummary?: XSummaryConfig; isXBookmarks?: boolean } = {}
+  options: {
+    resummarizeAll?: boolean;
+    xSummary?: XSummaryConfig;
+    isXBookmarks?: boolean;
+    promotionPlan?: PromotionPlan;
+  } = {}
 ): Promise<void> {
   let reviewing = true;
 
@@ -43,7 +49,7 @@ export async function interactiveReviewLoop(
       await saveApprovedResults(results, options);
       reviewing = false;
     } else if (cmd === 'e') {
-      await editOneClassification(results, reportMdPath, reportLabelFor(options.isXBookmarks));
+      await editOneClassification(results, reportMdPath, reportLabelFor(options.isXBookmarks), options.promotionPlan);
     } else if (cmd === 'q') {
       console.log('Aborted execution.');
       reviewing = false;
@@ -70,7 +76,7 @@ export async function interactiveReviewLoop(
 
 async function saveApprovedResults(
   results: ProcessingResult[],
-  options: { resummarizeAll?: boolean; xSummary?: XSummaryConfig } = {}
+  options: { resummarizeAll?: boolean; xSummary?: XSummaryConfig; promotionPlan?: PromotionPlan } = {}
 ): Promise<void> {
   const dry = isDryRun();
   if (dry) {
@@ -84,6 +90,7 @@ async function saveApprovedResults(
   } else {
     console.log('\n🚀 Approved! Proceeding to save files to Vault...');
   }
+  if (options.promotionPlan) applyPromotions(options.promotionPlan, results);
   let xBookmarkCount = 0;
   const savedTweetIds = new Set<string>();
 
@@ -218,7 +225,8 @@ export async function regenerateXBookmarkArtifacts(
 async function editOneClassification(
   results: ProcessingResult[],
   reportMdPath: string,
-  reportLabel: string
+  reportLabel: string,
+  promotionPlan?: PromotionPlan
 ): Promise<void> {
   const idStr = await askQuestion('Enter the item ID (e.g., 1): ');
   const itemId = parseInt(idStr, 10);
@@ -243,7 +251,7 @@ async function editOneClassification(
 
   // 修正を反映したレポート .md を再書き出し。見出しのラベルは初回と同じにする
   // (X レポートが OneTab の見出しになると --rescue が X と見分けられない)。
-  const newReportMd = generateReport(results, tokenUsageMetrics, reportLabel);
+  const newReportMd = generateReport(results, tokenUsageMetrics, reportLabel, promotionPlan?.promotions);
   fs.writeFileSync(reportMdPath, newReportMd, 'utf8');
 }
 
