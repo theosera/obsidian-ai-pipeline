@@ -17,26 +17,30 @@ const DISPLAY_LANGUAGES: ReadonlySet<string> = new Set([
 
 const LINE_BREAKS = /\r\n?|[\u2028\u2029\u0085\v\f]/g;
 
-/** フェンスの開始になりうる記号列と、その行の残り。位置 (字下げ・引用・リスト) は問わない。 */
-const FENCE_RUN = /(`{3,}|~{3,})([^\n]*)/g;
+/** 行頭の字下げ・引用・リスト・チェックボックス・脚注の印に続くフェンスと、その行の残り。 */
+const FENCE_LINE =
+  /^((?:[^\S\n]|>|[*+-][^\S\n]|\d{1,9}[.)][^\S\n]|\[[^\]\n]*\]:?)*)(`{3,}|~{3,})([^\n]*)$/gm;
 
-function normalizeFenceInfo(match: string, run: string, rest: string): string {
+/** 行頭の字下げ・引用・リストの印に続く式の接頭辞。`>=` は比較や版の指定なので外す。 */
+const LEADING_EXPRESSION = /^((?:[^\S\n]|>|[*+-][^\S\n]|\d{1,9}[.)][^\S\n])*)(\$=|(?<!>)=(?![=>]))/gm;
+
+function normalizeFenceInfo(match: string, lead: string, run: string, rest: string): string {
   const info = rest.trim();
   if (info === '') return match;
   // バッククォートのフェンスは情報文字列にバッククォートを持てない (= インラインコード)。
   if (run.startsWith('`') && info.includes('`')) return match;
   if (DISPLAY_LANGUAGES.has(info.toLowerCase())) return match;
   if (/^text\s/.test(info)) return match;
-  return `${run}text ${info}`;
+  return `${lead}${run}text ${info}`;
 }
 
 /** ノート本文を、表示だけの Markdown にする。行の構成と読める字は保つ。 */
 export function toDisplayOnlyMarkdown(markdown: string): string {
   return markdown
     .replace(LINE_BREAKS, '\n')
-    .replace(FENCE_RUN, normalizeFenceInfo)
-    .replace(/^((?:[^\S\n]|[>*+-]|\d+[.)])*)(\$=|=(?![=>]))/gm, '$1\\$2')
-    .replace(/(`(?:\s|[>*+-])*)(\$=|=(?![=>]))/g, '$1\\$2')
+    .replace(FENCE_LINE, normalizeFenceInfo)
+    .replace(LEADING_EXPRESSION, '$1\\$2')
+    .replace(/(`[^\S\n]*)(\$=|=(?![=>]|[^\S\n]*`))/g, '$1\\$2')
     .replace(/(>\s*)(\$=)/g, '$1\\$2')
     .replace(/<%/g, '< %');
 }

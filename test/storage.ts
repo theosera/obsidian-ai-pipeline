@@ -154,7 +154,7 @@ export function run(): TestSuiteResult {
 
     runner.test('分類先として見せないフォルダは Clippings/Inbox にフォールバック', () => {
       const inbox = path.join(tmpDir, 'Clippings', 'Inbox');
-      for (const folder of ['.hidden', 'Engineer/.hidden/x', '%2ehidden', '__skills/context', '__Skills', 'a/__skills ']) {
+      for (const folder of ['.hidden', 'Engineer/.hidden/x', '%2ehidden', '__skills/context', '__Skills', 'a/__skills ', '__\u017fkills', '__\uff33kills/x']) {
         const filePath = saveMarkdown({ url: 'https://example.com', title: 'Folder', content: 'x' }, folder);
         assert.strictEqual(path.dirname(filePath), inbox, folder);
       }

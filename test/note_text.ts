@@ -139,6 +139,18 @@ export function run(): TestSuiteResult {
       assert.strictEqual(toDisplayOnlyMarkdown(plain), expected);
     });
 
+    runner.test('演算子と、行の途中の囲みの字は変わらない', () => {
+      const plain = [
+        'Use `=`, `+=`, `-=`, `*=`, `>=`, `=>`, `==` and `a = b`.', '', '```', '>= 1.2', '+= 1', '-= 1', '*= 2',
+        "const parts = text.split('```mermaid');", 'const re = /~~~query/;', '```',
+      ].join('\n');
+      assert.strictEqual(toDisplayOnlyMarkdown(plain), plain);
+      const html = '<p>Use <code>+=</code> or <code>&gt;=</code>.</p><pre><code>const parts = text.split("```mermaid");</code></pre>';
+      const { content = '' } = extractAndConvert(page(html), PAGE_URL);
+      assert.ok(content.includes('Use `+=` or `>=`.'), content);
+      assert.strictEqual(toDisplayOnlyMarkdown(content), content);
+    });
+
     runner.test('2 回通しても同じ', () => {
       const once = toDisplayOnlyMarkdown('~~~dataview\nTABLE a\n~~~\n\n`$= 1`\n<% 1 %>');
       assert.strictEqual(toDisplayOnlyMarkdown(once), once);
@@ -163,7 +175,7 @@ export function run(): TestSuiteResult {
 
     runner.test('長い入力でも時間が延びない', () => {
       const start = process.hrtime.bigint();
-      for (const unit of [' ', '\n', '`', '~', '>', '1', '- ', '` ', '> ']) toDisplayOnlyMarkdown(unit.repeat(200_000) + 'x');
+      for (const unit of [' ', '\n', '`', '~', '>', '1', '- ', '` ', '> ', '[', '[a]', '[a]: ', '[a]- ', '1. ']) toDisplayOnlyMarkdown(unit.repeat(200_000) + 'x');
       assert.ok(Number(process.hrtime.bigint() - start) / 1e6 < 5_000);
     });
 
@@ -206,11 +218,12 @@ export function run(): TestSuiteResult {
 
     runner.test('新しいフォルダの理由の欄も 1 行ずつ', () => {
       const classification = {
-        proposedPath: 'New/`$= 1`\nX', isNewFolder: true, reasoning: 'r', trendReasoning: lines, diffReasoning: lines,
+        proposedPath: 'New/`$= 1`\nX%`%a%%', isNewFolder: true, reasoning: 'r', trendReasoning: lines, diffReasoning: lines,
       };
       const report = generateReport([result({ classification })]);
       assert.deepStrictEqual(fenceLanguages(report), []);
       assert.strictEqual(hasLeadingExpression(report), false, report);
+      assert.strictEqual(report.includes('%%'), false, report);
       assert.deepStrictEqual(parseReportItems(report).map((i) => i.url), [PAGE_URL]);
     });
 

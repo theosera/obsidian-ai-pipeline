@@ -178,12 +178,13 @@ export function ensureSafePath(proposedRelative: string): string {
 /**
  * 記事ノートの保存先フォルダを決める。`ensureSafePath` の結果のうち、`getVaultFolders` が
  * 分類先として見せないフォルダ (先頭がドット / `__skills`) は Inbox に置き換える。
+ * 大文字小文字を区別しないファイルシステムで同じ場所を指す表記も、NFKC でそろえて比べる。
  */
 export function ensureNoteFolder(proposedRelative: string): string {
   const safePath = ensureSafePath(proposedRelative);
   const reserved = safePath
     .split(path.sep)
-    .some((segment) => segment.startsWith('.') || segment.trim().toLowerCase() === '__skills');
+    .some((segment) => segment.startsWith('.') || segment.normalize('NFKC').trim().toLowerCase() === '__skills');
   if (!reserved) return safePath;
   console.error(`[Storage] 記事の保存先にできないフォルダです。${FALLBACK_PATH} に保存します`);
   return FALLBACK_PATH;
