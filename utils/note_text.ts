@@ -15,7 +15,8 @@ const DISPLAY_LANGUAGES: ReadonlySet<string> = new Set([
   'swift', 'text', 'toml', 'ts', 'tsx', 'txt', 'typescript', 'xml', 'yaml', 'yml', 'zsh',
 ]);
 
-const LINE_BREAKS = /\r\n?|[\u2028\u2029\u0085\v\f]/g;
+/** Markdown では改行にならないが、行を分ける字として扱われうる字。 */
+const SOFT_BREAKS = /[\u2028\u2029\u0085\v\f]/g;
 
 /** 行頭の字下げ・引用・リスト・チェックボックス・脚注の印に続くフェンスと、その行の残り。 */
 const FENCE_LINE =
@@ -34,10 +35,17 @@ function normalizeFenceInfo(match: string, lead: string, run: string, rest: stri
   return `${lead}${run}text ${info}`;
 }
 
-/** ノート本文を、表示だけの Markdown にする。行の構成と読める字は保つ。 */
+/** 改行の種類をそろえる。`softBreak` は、Markdown では改行にならない区切りの字の置き換え先。 */
+export function normalizeLineBreaks(text: string, softBreak: ' ' | '\n'): string {
+  return text.replace(/\r\n?/g, '\n').replace(SOFT_BREAKS, softBreak);
+}
+
+/**
+ * ノート本文を、表示だけの Markdown にする。行の構成と読める字は保つ。
+ * コードの囲みはもう決まっているので、ここで新しい改行を作らない。
+ */
 export function toDisplayOnlyMarkdown(markdown: string): string {
-  return markdown
-    .replace(LINE_BREAKS, '\n')
+  return normalizeLineBreaks(markdown, ' ')
     .replace(FENCE_LINE, normalizeFenceInfo)
     .replace(LEADING_EXPRESSION, '$1\\$2')
     .replace(/(`[^\S\n]*)(\$=|=(?![=>]|[^\S\n]*`))/g, '$1\\$2')

@@ -2,25 +2,50 @@ import { Readability } from '@mozilla/readability';
 import { JSDOM } from 'jsdom';
 import TurndownService from 'turndown';
 import { ArticleData } from './types';
-import { toSingleLine } from './utils/note_text';
+import { normalizeLineBreaks, toSingleLine } from './utils/note_text';
 
 const turndownService = new TurndownService({
   headingStyle: 'atx',
   codeBlockStyle: 'fenced'
 });
 
-// 既定の escape は `<` と行の途中の `~` を残すため、1 文字ずつ文字どおりにする。
+// 既定の escape が残す記号も文字どおりにする。表 (`|` と `:-`)・数式 (`$`)・コメント (`%%`) は、
+// 始まるとコードの囲みより先に読まれることがある。`%` は、続くか、隣の要素とつながりうる時だけ。
 const escapeText = turndownService.escape.bind(turndownService);
 turndownService.escape = (text: string): string =>
-  text.replace(/[^~<]+|[~<]/g, (part) => (part === '~' || part === '<' ? `\\${part}` : escapeText(part)));
+  text.replace(/[^~<|$]+|[~<|$]/g, (part) =>
+    /^[~<|$]$/.test(part)
+      ? `\\${part}`
+      : escapeText(part).replace(/:(?=-)|(?<=-):|^%|%$|%(?=%)|(?<=%)%/g, '\\$&')
+  );
 
-// 囲みは、コードの中のどの位置のバッククォートの並びよりも長くする。
+/** コードの中のどの位置のバッククォートの並びよりも長い囲み。 */
+function codeFence(code: string, minLength: number): string {
+  let length = minLength;
+  for (const [run] of code.matchAll(/`+/g)) length = Math.max(length, run.length + 1);
+  return '`'.repeat(length);
+}
+
+// 行の中のコードの両端に置く印。HTML から読んだ文字には現れない。
+const CODE_EDGE = '\0';
+
+turndownService.addRule('inlineCode', {
+  filter: 'code',
+  replacement: (content) => {
+    const code = content.replaceAll(CODE_EDGE, '').replace(/\r\n?|\n/g, ' ');
+    if (code === '') return '';
+    const fence = codeFence(code, 1);
+    const spaced = code.startsWith(' ') && code.endsWith(' ') && code.trim() !== '';
+    const pad = spaced || code.startsWith('`') || code.endsWith('`') ? ' ' : '';
+    return `${CODE_EDGE}${fence}${pad}${code}${pad}${fence}${CODE_EDGE}`;
+  },
+});
+
 turndownService.addRule('fencedCode', {
   filter: (node) => node.nodeName === 'PRE' && node.firstChild?.nodeName === 'CODE',
   replacement: (_content, node) => {
     const code = (node.firstChild?.textContent ?? '').replace(/\n$/, '');
-    const longest = Math.max(2, ...Array.from(code.matchAll(/`+/g), (m) => m[0].length));
-    const fence = '`'.repeat(longest + 1);
+    const fence = codeFence(code, 3);
     return `\n\n${fence}\n${code}\n${fence}\n\n`;
   },
 });
@@ -30,7 +55,7 @@ function normalizeAttributes(root: HTMLElement): void {
   for (const el of root.querySelectorAll('[alt], [title]')) {
     for (const name of ['alt', 'title']) {
       const value = el.getAttribute(name);
-      if (value !== null) el.setAttribute(name, toSingleLine(value.replace(/[<>`[\]\\]/g, ' ')));
+      if (value !== null) el.setAttribute(name, toSingleLine(value.replace(/[<>`[\]\\$]|%{2,}/g, ' ')));
     }
   }
   for (const el of root.querySelectorAll('[href], [src]')) {
@@ -40,6 +65,54 @@ function normalizeAttributes(root: HTMLElement): void {
         el.setAttribute(name, value.trim().replace(/[\s\x00-\x1f\x7f<>`\\]/g, (c) => encodeURIComponent(c)));
       }
     }
+  }
+}
+
+const BLOCK_ELEMENTS: ReadonlySet<string> = new Set([
+  'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BODY', 'CENTER', 'DD', 'DIV', 'DL', 'DT', 'FIGCAPTION', 'FIGURE', 'FORM',
+  'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'LI', 'MAIN', 'OL', 'P', 'PRE', 'SECTION', 'TABLE', 'TBODY',
+  'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'UL',
+]);
+
+/** コードブロックを含むリストを、どの項目も新しい行から始まる形にそろえる。 */
+function normalizeList(list: HTMLElement): void {
+  for (const child of Array.from(list.childNodes)) {
+    // 項目の外に直に置かれた文字は、次の項目の印と同じ行になる。
+    if (BLOCK_ELEMENTS.has(child.nodeName) || !child.textContent?.trim()) continue;
+    const item = list.ownerDocument.createElement('li');
+    child.before(item);
+    item.append(child);
+  }
+  if (list.nodeName !== 'OL') return;
+  if (!/^\d{1,8}$/.test(list.getAttribute('start') ?? '')) list.removeAttribute('start');
+  // 1 以外から始まる番号は段落の直後に置けない。後ろに要素があれば、Turndown は前に空行を入れる。
+  if (list.parentElement?.nodeName === 'LI') list.after(list.ownerDocument.createElement('span'));
+}
+
+/** 囲みを付ける前に、コードの囲みが途中で切れる形を本文の木から無くす。 */
+function normalizeCodeStructure(root: HTMLElement): void {
+  const lists = new Set<HTMLElement>();
+  for (const pre of root.querySelectorAll('pre')) {
+    let el = pre.parentElement;
+    while (el && el !== root) {
+      const parent: HTMLElement | null = el.parentElement;
+      const isList = el.nodeName === 'UL' || el.nodeName === 'OL';
+      const strayItem = el.nodeName === 'LI' && parent?.nodeName !== 'UL' && parent?.nodeName !== 'OL';
+      if (isList) lists.add(el);
+      // 行の中の要素に入ったコードブロックは、囲みが行の先頭から始まらない。外側の要素だけを外す。
+      if (!BLOCK_ELEMENTS.has(el.nodeName) || strayItem) {
+        while (el.firstChild) el.before(el.firstChild);
+        el.remove();
+      }
+      el = parent;
+    }
+  }
+  for (const list of lists) normalizeList(list);
+  const walker = root.ownerDocument.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.nodeValue ?? '';
+    const normalized = normalizeLineBreaks(text, node.parentElement?.closest('pre') ? '\n' : ' ');
+    if (normalized !== text) node.nodeValue = normalized;
   }
 }
 
@@ -84,7 +157,12 @@ export function extractAndConvert(html: string, url: string): ArticleData & { le
 
   const content = new JSDOM(article.content).window.document.body;
   normalizeAttributes(content);
-  const markdownContent = turndownService.turndown(content);
+  normalizeCodeStructure(content);
+  // 隣り合うコードは空白で分ける。つながると、囲みの長さが変わって途中で切れる。
+  const markdownContent = turndownService
+    .turndown(content)
+    .replaceAll(CODE_EDGE + CODE_EDGE, ' ')
+    .replaceAll(CODE_EDGE, '');
 
   // @mozilla/readability >= 0.6 types every field as `T | null | undefined`;
   // ArticleData uses optional fields, so fold null into undefined here.

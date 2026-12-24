@@ -12,6 +12,7 @@ import { encodeLinkDestination, escapeInlineMarkdown, toDisplayOnlyMarkdown, toS
 import { TestRunner, type TestSuiteResult } from './helpers';
 
 const PAGE_URL = 'https://example.com/article';
+const SOFT_BREAKS = ['\u2028', '\u2029', '\u0085', '\v', '\f'];
 const FILLER = '<p>This paragraph is ordinary article text, long enough for the reader to keep it. '.repeat(6) + '</p>';
 
 function page(body: string, head = '<title>Sample</title>'): string {
@@ -168,9 +169,85 @@ export function run(): TestSuiteResult {
     });
 
     runner.test('改行の種類が違っても行ごとに見る', () => {
-      for (const br of ['\r', '\r\n', '\u2028', '\u2029', '\u0085']) {
+      for (const br of ['\r', '\r\n']) {
         assert.deepStrictEqual(fenceLanguages(toDisplayOnlyMarkdown(`x${br}~~~dataviewjs${br}y${br}~~~`)), ['text']);
       }
+      assert.strictEqual(toDisplayOnlyMarkdown('x\r\ny\rz'), 'x\ny\nz');
+      for (const ch of SOFT_BREAKS) assert.strictEqual(toDisplayOnlyMarkdown(`x${ch}${ch}~~~a${ch}y`), 'x  ~~~a y');
+    });
+
+    runner.section('コードの囲みは途中で切れない');
+
+    const TAG = '&lt;b&gt;';
+
+    /** 取り込んだ本文のうち、前後の段落を除いた部分。保存の時の正規化で変わらないことも見る。 */
+    const convert = (html: string): string => {
+      const { content = '' } = extractAndConvert(page(html), PAGE_URL);
+      assert.strictEqual(toDisplayOnlyMarkdown(content), content);
+      const filler = 'This paragraph is ordinary article text, long enough for the reader to keep it.';
+      return content.replaceAll(filler, '').trim();
+    };
+
+    runner.test('行の中のコードは 1 行のまま', () => {
+      for (const ch of [...SOFT_BREAKS, '&#13;', '\n']) {
+        const out = convert(`<p>a <code>x${ch}${ch}${TAG}${ch}${ch}y</code> b</p>`);
+        assert.match(out, /^a `x {1,2}<b> {1,2}y` b$/, JSON.stringify([ch, out]));
+      }
+    });
+
+    runner.test('リストと引用の中のコードブロックは、どの行も字下げ・印を持つ', () => {
+      for (const ch of [...SOFT_BREAKS, '&#13;', '\n']) {
+        const pre = `<pre><code>x${ch}${TAG}${ch}y</code></pre>`;
+        assert.strictEqual(convert(`<ul><li>${pre}</li></ul>`), '*   ```\n    x\n    <b>\n    y\n    ```', JSON.stringify(ch));
+        assert.strictEqual(convert(`<blockquote>${pre}</blockquote>`), '> ```\n> x\n> <b>\n> y\n> ```', JSON.stringify(ch));
+      }
+    });
+
+    runner.test('隣り合うコードはつながらない', () => {
+      assert.strictEqual(convert(`<p>a <code>x</code><code>\`${TAG}</code> b</p>`), 'a `x` `` `<b> `` b');
+      assert.strictEqual(convert(`<p>a <span><code>x</code></span><code>\`${TAG}</code> b</p>`), 'a `x` `` `<b> `` b');
+      assert.strictEqual(convert('<p>a <code>x <code>y</code></code>, <code>z</code></p>'), 'a `` x `y` ``, `z`');
+    });
+
+    runner.test('行の中の要素に入ったコードブロックも、囲みは行の先頭から', () => {
+      const pre = `<pre><code> x\n\n${TAG}</code></pre>`;
+      for (const [open, close] of [['<span>', '</span>'], ['<em>', '</em>'], ['<strong>', '</strong>'], ['<code>', '</code>']]) {
+        const out = convert(`<ul><li>a${open}${pre}${close}b</li></ul>`);
+        assert.strictEqual(out, '*   a\n    \n    ```\n     x\n    \n    <b>\n    ```\n    \n    b', `${open} ${JSON.stringify(out)}`);
+      }
+      const quoted = convert(`<ul><li>a<span><blockquote>${pre}</blockquote></span>b</li></ul>`);
+      assert.strictEqual(quoted, '*   a\n    \n    > ```\n    >  x\n    > \n    > <b>\n    > ```\n    \n    b');
+    });
+
+    runner.test('リストの中のコードブロックは、項目の先頭か新しい行から', () => {
+      const pre = `<pre><code>${TAG}\n\ny</code></pre>`;
+      const block = (indent: string): string => ['```', '<b>', '', 'y', '```'].join(`\n${indent}`);
+      for (const start of ['-1', '1.5', 'x', '1234567890']) {
+        assert.strictEqual(convert(`<ol start="${start}"><li>${pre}</li></ol>`), `1.  ${block('    ')}`, start);
+      }
+      assert.strictEqual(convert(`<ol start="12"><li>${pre}</li></ol>`), `12.  ${block('     ')}`);
+      const nested = `*   a\n    \n    5.  ${block('        ')}`;
+      assert.strictEqual(convert(`<ul><li>a<ol start="5"><li>${pre}</li></ol></li></ul>`), nested);
+      assert.strictEqual(convert(`<ul>a<li>${pre}</li></ul>`), `*   a\n*   ${block('    ')}`);
+      assert.strictEqual(convert(`<blockquote>a<li>${pre}</li></blockquote>`), `> a\n> \n> ${block('> ')}`);
+    });
+
+    runner.test('本文の字は、数式・コメント・打ち消し線の始まりにならない', () => {
+      const out = convert('<p>$$ 5% %% %<span>%</span> $x ~~y~~ <code>$$ %%</code></p>');
+      assert.strictEqual(out, '\\$\\$ 5% \\%\\% \\%\\% \\$x \\~\\~y\\~\\~ `$$ %%`');
+      const image = convert('<p><img src="https://example.com/a.png" alt="a $$ %% b" title="5% $x"></p>');
+      assert.strictEqual(image, '![a b](https://example.com/a.png "5% x")');
+    });
+
+    runner.test('本文の字は表の記号にならない', () => {
+      const out = convert(`<p>|<code>x|${TAG}</code>|<br>|---|---|<br>a :-: b</p>`);
+      assert.strictEqual(/(?<!\\)\|/.test(out.replace(/`[^`]*`/g, '')), false, out);
+      assert.ok(out.includes('a \\:-\\: b'), out);
+    });
+
+    runner.test('バッククォートの多いコードでも変換できる', () => {
+      const { content = '' } = extractAndConvert(page(`<pre><code>${'` '.repeat(200_000)}</code></pre>`), PAGE_URL);
+      assert.ok(content.includes('\n```\n` '));
     });
 
     runner.test('長い入力でも時間が延びない', () => {
