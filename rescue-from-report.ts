@@ -18,6 +18,8 @@ import { fetchRenderedHtml, closeBrowser } from './fetcher.js';
 import { extractAndConvert } from './extractor.js';
 import { saveMarkdown, updateVaultTreeSnapshot, ensureSafePath } from './storage.js';
 import { loadConfig, applyConfigToEnv, isDryRun, setDryRun } from './config.js';
+import { getRoutedPath, loadFolderRules, stripDateSuffix } from './router.js';
+import type { ArticleData } from './types.js';
 
 interface RescueItem {
   url: string;
@@ -83,6 +85,28 @@ export function parseReportItems(content: string): RescueItem[] {
 }
 
 /**
+ * 記事を保存し、保存先のフォルダを返す (dry-run では書かずに保存先だけ返す)。
+ *
+ * レポートの日付サブフォルダは、承認されずに終わった昇格の予定かもしれない。
+ * 保存済みのルール (`rules`) と種類が合うときだけそのまま使い、合わなければルールから決め直す。
+ */
+export function saveRescuedArticle(
+  article: ArticleData,
+  reportedFolder: string,
+  rules: ReturnType<typeof loadFolderRules>
+): string {
+  const routed = getRoutedPath(stripDateSuffix(reportedFolder), article.date, rules);
+  const folder = dateFolderKind(routed) === dateFolderKind(reportedFolder) ? reportedFolder : routed;
+  if (!isDryRun()) saveMarkdown(article, folder);
+  return folder;
+}
+
+function dateFolderKind(folder: string): 'none' | 'quarterly' | 'monthly' {
+  if (stripDateSuffix(folder) === folder) return 'none';
+  return /-Q\d$/.test(folder) ? 'quarterly' : 'monthly';
+}
+
+/**
  * レポートから Vault 保存を再実行する (AI 分類はスキップ)。
  * dry-run 時は Web fetch / extract までは行うが、saveMarkdown / snapshot 更新
  * (= Vault への書き込み) は一切行わず「保存予定」だけをログする。
@@ -123,6 +147,7 @@ export async function runRescueFromReport(opts: {
   }
   console.log('Proceeding to Web Fetch and Direct Vault Save...\n');
 
+  const rules = loadFolderRules();
   let saved = 0;
   let failed = 0;
   const CONCURRENCY_LIMIT = 5;
@@ -138,12 +163,8 @@ export async function runRescueFromReport(opts: {
           try {
             const html = await fetchRenderedHtml(item.url);
             const article = extractAndConvert(html, item.url);
-            if (dry) {
-              console.log(`${label} 🧪 [DRY-RUN] would save to ${item.folder}`);
-            } else {
-              saveMarkdown(article, item.folder);
-              console.log(`${label} ✅ Saved to ${item.folder}`);
-            }
+            const folder = saveRescuedArticle(article, item.folder, rules);
+            console.log(`${label} ${dry ? '🧪 [DRY-RUN] would save to' : '✅ Saved to'} ${folder}`);
             return true;
           } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : String(err);

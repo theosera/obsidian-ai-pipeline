@@ -6,7 +6,7 @@ import { isDryRun, setDryRun, setVaultRoot } from '../config';
 import { __test as interactiveTest } from '../pipeline/interactive';
 import { generateReport } from '../pipeline/report';
 import { applyRouterPhase } from '../pipeline/runner';
-import { parseReportItems } from '../rescue-from-report';
+import { parseReportItems, saveRescuedArticle } from '../rescue-from-report';
 import { activePromotions, applyPromotions, getRoutedPath, loadFolderRules, planPromotions, stripDateSuffix } from '../router';
 import { resetFoldersCache } from '../storage';
 import type { ProcessingResult } from '../types';
@@ -457,6 +457,57 @@ export async function run(): Promise<TestSuiteResult> {
         assert.match(report, /## 🔄 フォルダ整理の予定[\s\S]*\*\*Engineer\/LLM\*\* \(monthly\): 19件/);
         assert.deepStrictEqual(parseReportItems(report).map((i) => i.folder), ['Engineer/LLM/2026-03']);
         assert.strictEqual(generateReport(results).includes('フォルダ整理'), false);
+      });
+    });
+
+    runner.section('rescue は保存済みのルールで保存先を決める');
+
+    const article = { url: 'https://example.com/0', title: 'New 0', date: '2026-03-20', content: 'new' };
+
+    await runner.testAsync('承認せずに抜けたレポートからは、既存のノートと同じフォルダに保存する', async () => {
+      await withVault(notesIn('Engineer/LLM', 19), (vault) => {
+        const before = snapshot(vault);
+        const results = batchOf(1, 'Engineer/LLM');
+        const { promotions } = applyRouterPhase(results);
+        const [item] = parseReportItems(generateReport(results, {}, 'OneTab', promotions));
+        assert.strictEqual(item.folder, 'Engineer/LLM/2026-03', '前提: レポートには予定の保存先が載る');
+        assert.strictEqual(saveRescuedArticle(article, item.folder, loadFolderRules()), 'Engineer/LLM');
+        const added = Object.keys(snapshot(vault)).filter((file) => !(file in before));
+        assert.deepStrictEqual(added, ['Engineer/LLM/New 0_03-20.md']);
+      });
+    });
+
+    await runner.testAsync('ルールと種類が合う日付フォルダは、レポートのまま使う', async () => {
+      await withVault({}, (vault) => {
+        const rules = { 'Notes/A': 'monthly', 'Notes/B': 'quarterly' };
+        // 日付の取れない記事を今日のフォルダへ動かさない
+        for (const folder of ['Notes/A/2025-11', 'Notes/B/2025-Q4', 'Notes/C', 'Notes/howto']) {
+          assert.strictEqual(saveRescuedArticle({ ...article, date: undefined }, folder, rules), folder);
+          assert.strictEqual(fs.readdirSync(path.join(vault, folder)).length, 1);
+        }
+      });
+    });
+
+    await runner.testAsync('種類が違えば、保存済みのルールと記事の日付で決め直す', async () => {
+      await withVault({}, () => {
+        const rules = { 'Notes/A': 'monthly', 'Notes/B': 'quarterly' };
+        const cases = [
+          ['Notes/A', 'Notes/A/2026-03'],
+          ['Notes/A/2026-Q1', 'Notes/A/2026-03'],
+          ['Notes/B/2026-03', 'Notes/B/2026-Q1'],
+        ];
+        for (const [reported, expected] of cases) {
+          assert.strictEqual(saveRescuedArticle(article, reported, rules), expected, reported);
+        }
+      });
+    });
+
+    await runner.testAsync('dry-run の rescue は保存先を返すだけで書かない', async () => {
+      await withVault(notesIn('Notes/A', 1), (vault) => {
+        const before = snapshot(vault);
+        setDryRun(true);
+        assert.strictEqual(saveRescuedArticle(article, 'Notes/A/2026-03', {}), 'Notes/A');
+        assert.deepStrictEqual(snapshot(vault), before);
       });
     });
   } finally {
