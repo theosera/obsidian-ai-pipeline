@@ -85,17 +85,111 @@ export function encodeLinkDestination(url: string): string {
   return normalizeLinkCharacters(url).replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29'));
 }
 
+/** `toInertCode` が文字参照で書く字。 */
+const NOT_INERT_CHARACTER = /[^\p{L}\p{M}\p{N}\n .,;'"()?/+!-]/gu;
+
 /**
  * コードの字を、囲みに頼らない HTML にする。ふつうの字だけを残し、記号は文字参照で書くので、
  * 前後に何があっても中の字は印として読まれない。
  */
 export function toInertCode(code: string): string {
   const text = code.replace(/^(\s*)(\$=|=(?![=>]))/, '$1\\$2');
-  const inert = text.replace(/[^\p{L}\p{M}\p{N}\n .,;'"()?/+!-]/gu, (c) => `&#${c.codePointAt(0)};`);
+  const inert = text.replace(NOT_INERT_CHARACTER, (c) => `&#${c.codePointAt(0)};`);
   return `<code>${inert}</code>`;
 }
 
 /** 複数行のコードを、囲みに頼らない HTML にする。空の行で HTML の塊が終わらないように、空白を 1 つ置く。 */
 export function toInertCodeBlock(code: string): string {
   return `<pre>${toInertCode(code)}</pre>`.replace(/^[ \t]*$/gm, '$&&#32;');
+}
+
+const FENCE_START = new RegExp(FENCE_LINE.source);
+const INERT_BLOCK_START = /^(?:[^\S\n]|>|[*+-][^\S\n]|\d{1,9}[.)][^\S\n])*<pre><code>(.*)$/;
+const INERT_BLOCK_END = '</code></pre>';
+const LINE_LEAD = /^[ \t>]*/;
+
+function isInertText(text: string): boolean {
+  return text.replace(/&#\d+;/g, '').search(NOT_INERT_CHARACTER) === -1;
+}
+
+function isBlankLine(line: string | undefined): boolean {
+  return line === undefined || line.replace(LINE_LEAD, '') === '';
+}
+
+/** `start` 行目から始まる囲みの終わりの行。書く側の決めた形でなければ -1。 */
+function findFenceEnd(lines: string[], start: number, lead: string, run: string, info: string): number {
+  if (info !== '') return -1;
+  for (let i = start + 1; i < lines.length; i++) {
+    const [, endLead, endRun] = /^([ \t>]*)(`{3,})[^\S\n]*$/.exec(lines[i]) ?? [];
+    if (endRun === undefined || endRun.length < run.length) continue;
+    const next = lines[i + 1];
+    if (endRun.length !== run.length || !(isBlankLine(next) || /^[ \t>]*(?:[*+-]|\d{1,9}[.)])[ \t]/.test(next))) return -1;
+    const body = lines.slice(start + 1, i);
+    if (!body.some((line) => line.includes('<'))) return i;
+    // タグの形を含む囲みは、行の先頭 (か引用の印の直後) だけに置く。
+    const settled = /^(?:> )*$/.test(lead) && endLead === lead && isBlankLine(lines[start - 1]) && body.every((line) => line.startsWith(lead));
+    return settled ? i : -1;
+  }
+  return -1;
+}
+
+/** 囲みの外の 1 行が、逃がした字・閉じたコード・`toInertCode` の出力だけでできているか。 */
+function isSettledLine(line: string): boolean {
+  const token = /\\.|`+|<code>([^<]*)<\/code>/g;
+  let last = 0;
+  for (let m = token.exec(line); m; m = token.exec(line)) {
+    if (/[<`$]|%%/.test(line.slice(last, m.index))) return false;
+    if (m[0].startsWith('`')) {
+      const run = /`+/g;
+      run.lastIndex = token.lastIndex;
+      let end = run.exec(line);
+      while (end && end[0].length !== m[0].length) end = run.exec(line);
+      if (!end || line.slice(token.lastIndex, end.index).includes('<')) return false;
+      token.lastIndex = run.lastIndex;
+    } else if (m[1] !== undefined && !isInertText(m[1])) return false;
+    last = token.lastIndex;
+  }
+  return !/[<`$]|%%/.test(line.slice(last));
+}
+
+/**
+ * 変換し終えた本文が、書く側の決めた形だけでできているか。変換の途中は見ず、保存される字だけを
+ * 見る。読み切れない形は、すべて false にする。
+ */
+export function isSettledNoteText(markdown: string): boolean {
+  const text = toDisplayOnlyMarkdown(markdown);
+  if (/[\0\r\v\f\u0085\u2028\u2029]/.test(text)) return false;
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const fence = FENCE_START.exec(lines[i]);
+    if (fence) {
+      i = findFenceEnd(lines, i, fence[1], fence[2], fence[3]);
+      if (i < 0) return false;
+      continue;
+    }
+    const block = INERT_BLOCK_START.exec(lines[i]);
+    if (!block) {
+      if (!isSettledLine(lines[i])) return false;
+      continue;
+    }
+    const body = [block[1]];
+    while (!body[body.length - 1].endsWith(INERT_BLOCK_END)) {
+      if (isBlankLine(lines[++i])) return false;
+      body.push(lines[i].replace(LINE_LEAD, ''));
+    }
+    if (!isInertText(body.join('\n').slice(0, -INERT_BLOCK_END.length))) return false;
+  }
+  return true;
+}
+
+/**
+ * 変換した本文を確かめて返す。決めた形から外れたら、どのコードも囲みを使わない書き方で
+ * 1 度だけ作り直す。それでも外れるページは保存しない。
+ */
+export function settleNoteText(convert: (inertCode: boolean) => string): string {
+  for (const inertCode of [false, true]) {
+    const markdown = convert(inertCode);
+    if (isSettledNoteText(markdown)) return markdown;
+  }
+  throw new Error('The converted page is not in the expected note format.');
 }

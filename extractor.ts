@@ -2,7 +2,14 @@ import { Readability } from '@mozilla/readability';
 import { JSDOM } from 'jsdom';
 import TurndownService from 'turndown';
 import { ArticleData } from './types';
-import { normalizeLineBreaks, normalizeLinkCharacters, toInertCode, toInertCodeBlock, toSingleLine } from './utils/note_text';
+import {
+  normalizeLineBreaks,
+  normalizeLinkCharacters,
+  settleNoteText,
+  toInertCode,
+  toInertCodeBlock,
+  toSingleLine,
+} from './utils/note_text';
 
 const turndownService = new TurndownService({
   headingStyle: 'atx',
@@ -32,13 +39,20 @@ function codeFence(code: string, minLength: number): string {
 // 行の中のコードの両端に置く印。HTML から読んだ文字には現れない。
 const CODE_EDGE = '\0';
 
+// 本文の木の根に付けると、どのコードも囲みを使わずに書く。
+const INERT_CODE_ATTRIBUTE = 'data-inert-code';
+
+function usesInertCode(node: HTMLElement): boolean {
+  return node.closest(`[${INERT_CODE_ATTRIBUTE}]`) !== null;
+}
+
 turndownService.addRule('inlineCode', {
   filter: 'code',
   replacement: (content, node) => {
     if (node.parentElement?.closest('code')) return content;
     const code = content.replace(/\r\n?|\n/g, ' ');
     if (code === '') return '';
-    if (code.includes('<')) return toInertCode(code);
+    if (code.includes('<') || usesInertCode(node)) return toInertCode(code);
     const fence = codeFence(code, 1);
     const spaced = code.startsWith(' ') && code.endsWith(' ') && code.trim() !== '';
     const pad = spaced || code.startsWith('`') || code.endsWith('`') ? ' ' : '';
@@ -51,7 +65,8 @@ turndownService.addRule('fencedCode', {
   replacement: (_content, node) => {
     const code = (node.firstChild?.textContent ?? '').replace(/\n$/, '');
     // リストの中では、字下げが 1 つずれるだけで囲みが効かなくなる。
-    if (code.includes('<') && node.parentElement?.closest('li')) return `\n\n${toInertCodeBlock(code)}\n\n`;
+    const inert = usesInertCode(node) || (code.includes('<') && node.parentElement?.closest('li'));
+    if (inert) return `\n\n${toInertCodeBlock(code)}\n\n`;
     const fence = codeFence(code, 3);
     return `\n\n${fence}\n${code}\n${fence}\n\n`;
   },
@@ -126,6 +141,15 @@ function normalizeCodeStructure(root: HTMLElement): void {
   }
 }
 
+function convertTree(content: HTMLElement, inertCode: boolean): string {
+  if (inertCode) content.setAttribute(INERT_CODE_ATTRIBUTE, '');
+  // 隣り合うコードは空白で分ける。つながると、囲みの長さが変わって途中で切れる。
+  return turndownService
+    .turndown(content)
+    .replaceAll(CODE_EDGE + CODE_EDGE, ' ')
+    .replaceAll(CODE_EDGE, '');
+}
+
 function optionalLine(value: string | null | undefined, maxLength?: number): string | undefined {
   return value == null ? undefined : toSingleLine(value, maxLength);
 }
@@ -168,11 +192,7 @@ export function extractAndConvert(html: string, url: string): ArticleData & { le
   const content = new JSDOM(article.content).window.document.body;
   normalizeAttributes(content);
   normalizeCodeStructure(content);
-  // 隣り合うコードは空白で分ける。つながると、囲みの長さが変わって途中で切れる。
-  const markdownContent = turndownService
-    .turndown(content)
-    .replaceAll(CODE_EDGE + CODE_EDGE, ' ')
-    .replaceAll(CODE_EDGE, '');
+  const markdownContent = settleNoteText((inertCode) => convertTree(content, inertCode));
 
   // @mozilla/readability >= 0.6 types every field as `T | null | undefined`;
   // ArticleData uses optional fields, so fold null into undefined here.

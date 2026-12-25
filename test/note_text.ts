@@ -8,7 +8,14 @@ import { generateReport } from '../pipeline/report';
 import { parseReportItems } from '../rescue-from-report';
 import { saveMarkdown } from '../storage';
 import type { ProcessingResult } from '../types';
-import { encodeLinkDestination, escapeInlineMarkdown, toDisplayOnlyMarkdown, toSingleLine } from '../utils/note_text';
+import {
+  encodeLinkDestination,
+  escapeInlineMarkdown,
+  isSettledNoteText,
+  settleNoteText,
+  toDisplayOnlyMarkdown,
+  toSingleLine,
+} from '../utils/note_text';
 import { TestRunner, type TestSuiteResult } from './helpers';
 
 const PAGE_URL = 'https://example.com/article';
@@ -309,6 +316,64 @@ export function run(): TestSuiteResult {
     runner.test('長い入力でも時間が延びない', () => {
       const start = process.hrtime.bigint();
       for (const unit of [' ', '\n', '`', '~', '>', '1', '- ', '` ', '> ', '[', '[a]', '[a]: ', '[a]- ', '1. ']) toDisplayOnlyMarkdown(unit.repeat(200_000) + 'x');
+      assert.ok(Number(process.hrtime.bigint() - start) / 1e6 < 5_000);
+    });
+
+    runner.section('出来上がった本文の確かめ');
+
+    runner.test('決めた形の本文は通る', () => {
+      const settled = [
+        '', 'a', 'a\rb', 'a \\<b\\> \\$x \\%\\% 5% \\` \\\\', '`a > b` and `` `y `` b', '`$$ %%` b', '```\n$$ %%\n<b>\n```', '```\n<b>\n```', 'a\n\n```\n<b>\n\nx\n```\n\nb',
+        '> a\n> \n> ```\n> <b>\n> \n> x\n> ```', '> > ```\n> > <b>\n> > ```', '````\n<b>\n```\n````', '*   ```\n    x\n    ```\n*   b', '1.  a\n    \n    ```\n    x\n    ```\n2.  b',
+        'a <code>&#60;b&#62; x</code> b', '<pre><code>&#60;b&#62;\n&#32;\nx</code></pre>', '*   <pre><code>x\n    &#32;\n    y</code></pre>\n*   b', '> <pre><code>x\n> y</code></pre>',
+      ];
+      for (const text of settled) assert.strictEqual(isSettledNoteText(text), true, JSON.stringify(text));
+    });
+
+    runner.test('決めた形から外れた本文は通らない', () => {
+      const unsettled = [
+        // 前の版の出力
+        'a `x\n\n<b>y` b', '*   ```\n    x\n<b>\ny\n    ```', '![](https://example.com/a.png)*   ```\n    <b>x</b>\n    \n    y\n    ```',
+        'a [t](# $)`$<b>x</b>`', '*    x\n    *   ```\n        <b>x</b>\n        \n        y\n        ```',
+        // 囲み
+        '```\nx', '```\nx\n````', '```\nx\n```\ny', '```js\nx\n```', '~~~\nx\n~~~', '````a```b````', 'a\n```\n<b>\n```', ' ```\n<b>\n ```', ' ```\n <b>\n ```', '> ```\n<b>\n> ```', '```\n<b>\n> ```', '*   ```\n    <b>\n    ```',
+        // 囲みの外
+        'a <b>', 'a <b> \\*', 'a $x `y`', '\\\\<b>', '`<b>`', '`\\<b>`', '`a', '`a``', 'a $x', '\\\\$x', '%%', '<code>a', '<code>*a*</code>', '<code>&lt;</code>', '<code>a\nb</code>', 'a\0b',
+        // 囲みを使わないコード
+        '<pre><code>x\n\ny</code></pre>', '<pre><code>x', '<pre><code>x\n*y*</code></pre>', '<pre><code>x</code></pre> y', 'a <pre><code>x</code></pre>',
+      ];
+      for (const text of unsettled) assert.strictEqual(isSettledNoteText(text), false, JSON.stringify(text));
+    });
+
+    runner.test('ふつうのページは作り直さない', () => {
+      const pre = `<pre><code>${TAG}</code></pre>`;
+      const out = convert(`<p><code>${TAG}</code> <code>x</code></p><ul><li>${pre}</li></ul>${pre}`);
+      assert.strictEqual(out, '<code>&#60;b&#62;</code> `x`\n\n*   <pre><code>&#60;b&#62;</code></pre>\n    \n\n```\n<b>\n```');
+    });
+
+    runner.test('外れたページは、どのコードも囲みを使わない書き方で作り直す', () => {
+      const out = convert(`<p><code>a\`\`\`b</code></p><p><code>x</code></p><pre><code>${TAG}\n\ny</code></pre><blockquote><pre><code>z</code></pre></blockquote>`);
+      assert.strictEqual(
+        out,
+        '<code>a&#96;&#96;&#96;b</code>\n\n<code>x</code>\n\n<pre><code>&#60;b&#62;\n&#32;\ny</code></pre>\n\n> <pre><code>z</code></pre>'
+      );
+    });
+
+    runner.test('作り直しは 1 度だけで、それでも外れたら保存しない', () => {
+      const calls: boolean[] = [];
+      const by = (first: string, second: string) => (inertCode: boolean): string => {
+        calls.push(inertCode);
+        return inertCode ? second : first;
+      };
+      assert.strictEqual(settleNoteText(by('a', 'b')), 'a');
+      assert.strictEqual(settleNoteText(by('a <b>', 'b')), 'b');
+      assert.throws(() => settleNoteText(by('a <b>', 'b <b>')), /expected note format/);
+      assert.deepStrictEqual(calls, [false, false, true, false, true]);
+    });
+
+    runner.test('長い入力でも確かめの時間が延びない', () => {
+      const start = process.hrtime.bigint();
+      for (const unit of ['`', '` ', '`` ` ', '\\', '<code>', '<code>x</code>', '<pre><code>\n', '```\n', '````\n```\n', '> ', '&#', '$', '\n']) isSettledNoteText(unit.repeat(100_000) + 'x');
       assert.ok(Number(process.hrtime.bigint() - start) / 1e6 < 5_000);
     });
 
