@@ -126,7 +126,7 @@ export function hasTextMarkup(code: string): boolean {
  * 2 行目からの頭は、開きの行の頭のリストの印を、同じ幅の空白に替えた字になる。
  */
 function findFenceEnd(lines: string[], start: number, lead: string, run: string, info: string): number {
-  if (info !== '' || !run.startsWith('`') || !/^(?:[ \t>]|[*+-][ \t]|\d{1,9}[.)][ \t])*$/.test(lead)) return -1;
+  if (info !== '' || !run.startsWith('`') || !/^(?:[ \t>]|\*   |\d{1,9}\.  )*$/.test(lead)) return -1;
   const indent = lead.replace(/[^ \t>]/g, ' ');
   const blankIndent = indent.trimEnd();
   for (let i = start + 1; i < lines.length; i++) {

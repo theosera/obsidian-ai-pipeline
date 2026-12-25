@@ -356,6 +356,7 @@ export function run(): TestSuiteResult {
       const first = [
         '```\nx\n    ```', '*   ```\nx\n```', '*   ```\n    x\n```', '```\nx\n> ```', '```\nx\n```\u00a0', '\u00a0```\nx\n```', '\u00a0```\n x\n ```',
         '[a]: ```\nx\n```', '[a]: ```\n     x\n     ```', '> ```\n\n> x\n> ```', '> ```\nx\n> ```', '~~~\nx\n~~~', '```\nx\n~~~',
+        'a\n2. ```\n   x\n   ```', '- ```\n  x\n  ```', '1)  ```\n    x\n    ```',
       ];
       for (const text of first) assert.strictEqual(isSettledNoteText(text + next), false, JSON.stringify(text));
       assert.strictEqual(isSettledNoteText('~~~\nx\n```\n\n~~~\n<b>\n```'), false);
