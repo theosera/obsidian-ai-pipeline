@@ -10,7 +10,7 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { getVaultRoot } from '../config';
 import { Entry } from '@napi-rs/keyring';
 import { StoredTokens } from './types';
@@ -34,11 +34,20 @@ export function getTokensPath(): string {
 const KEYRING_SERVICE = 'obsidian-ai-pipeline:x-bookmarks';
 const KEYRING_ACCOUNT = 'x_oauth_tokens';
 
-function keyringEntry(): Entry | null {
+type TokenEntry = Pick<Entry, 'getPassword' | 'setPassword'>;
+const keyring = {
+  open: (service: string, account: string): TokenEntry => new Entry(service, account),
+};
+export const __test = { keyring };
+
+function keyringEntry(): TokenEntry | null {
   try {
-    return new Entry(KEYRING_SERVICE, KEYRING_ACCOUNT);
+    // Vault の移動・改名で実パスが変わると、保存先が変わるため再認証が必要。
+    const root = fs.realpathSync.native(getVaultRoot());
+    const scope = createHash('sha256').update(root).digest('hex');
+    return keyring.open(`${KEYRING_SERVICE}:${scope}`, KEYRING_ACCOUNT);
   } catch {
-    // Native module / backend unavailable — caller falls back to the file.
+    // 実パスを解決できない場合や keyring が使えない場合はファイルへ。
     return null;
   }
 }
@@ -197,7 +206,7 @@ export async function refreshAccessToken(
   });
   const json: any = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(`Token refresh failed: ${res.status} ${JSON.stringify(json)}`);
+    throw new Error(`Token refresh failed: ${res.status}`);
   }
   // レスポンス本体を保存前に検証する。不正なら disk のトークンを上書きせず throw
   // (空 access_token を保存して以降の getValidAccessToken を壊さない)。
