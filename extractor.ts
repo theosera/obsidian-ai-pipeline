@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom';
 import TurndownService from 'turndown';
 import { ArticleData } from './types';
 import {
+  hasTextMarkup,
   normalizeLineBreaks,
   normalizeLinkCharacters,
   settleNoteText,
@@ -65,7 +66,7 @@ turndownService.addRule('fencedCode', {
   replacement: (_content, node) => {
     const code = (node.firstChild?.textContent ?? '').replace(/\n$/, '');
     // リストの中では、字下げが 1 つずれるだけで囲みが効かなくなる。
-    const inert = usesInertCode(node) || (code.includes('<') && node.parentElement?.closest('li'));
+    const inert = usesInertCode(node) || (hasTextMarkup(code) && node.parentElement?.closest('li'));
     if (inert) return `\n\n${toInertCodeBlock(code)}\n\n`;
     const fence = codeFence(code, 3);
     return `\n\n${fence}\n${code}\n${fence}\n\n`;

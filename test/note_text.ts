@@ -338,7 +338,7 @@ export function run(): TestSuiteResult {
         // 囲み
         '```\nx', '```\nx\n````', '```\nx\n```\ny', '```js\nx\n```', '~~~\nx\n~~~', '````a```b````', 'a\n```\n<b>\n```', ' ```\n<b>\n ```', ' ```\n <b>\n ```', '> ```\n<b>\n> ```', '```\n<b>\n> ```', '*   ```\n    <b>\n    ```',
         // 囲みの外
-        'a <b>', 'a <b> \\*', 'a $x `y`', '\\\\<b>', '`<b>`', '`\\<b>`', '`a', '`a``', 'a $x', '\\\\$x', '%%', '<code>a', '<code>*a*</code>', '<code>&lt;</code>', '<code>a\nb</code>', 'a\0b',
+        'a <b>', 'a <b> \\*', 'a $x `y`', '\\\\<b>', '`<b>`', '`\\<b>`', '`a', '`a``', 'a $x', '\\\\$x', '%%', '\\%%', '%\\%%', '<code>a', '<code>*a*</code>', '<code>&lt;</code>', '<code>a\nb</code>', 'a\0b',
         // 囲みを使わないコード
         '<pre><code>x\n\ny</code></pre>', '<pre><code>x', '<pre><code>x\n*y*</code></pre>', '<pre><code>x</code></pre> y', 'a <pre><code>x</code></pre>',
       ];
@@ -349,6 +349,28 @@ export function run(): TestSuiteResult {
       const pre = `<pre><code>${TAG}</code></pre>`;
       const out = convert(`<p><code>${TAG}</code> <code>x</code></p><ul><li>${pre}</li></ul>${pre}`);
       assert.strictEqual(out, '<code>&#60;b&#62;</code> `x`\n\n*   <pre><code>&#60;b&#62;</code></pre>\n    \n\n```\n<b>\n```');
+    });
+
+    runner.test('囲みは、開きと同じ頭・同じ印の行だけで閉じる', () => {
+      const next = '\n\n```\n<b>\n```';
+      const first = [
+        '```\nx\n    ```', '*   ```\nx\n```', '*   ```\n    x\n```', '```\nx\n> ```', '```\nx\n```\u00a0', '\u00a0```\nx\n```', '\u00a0```\n x\n ```',
+        '[a]: ```\nx\n```', '[a]: ```\n     x\n     ```', '> ```\n\n> x\n> ```', '> ```\nx\n> ```', '~~~\nx\n~~~', '```\nx\n~~~',
+      ];
+      for (const text of first) assert.strictEqual(isSettledNoteText(text + next), false, JSON.stringify(text));
+      assert.strictEqual(isSettledNoteText('~~~\nx\n```\n\n~~~\n<b>\n```'), false);
+      const settled = ['```\nx\n``` \t', '*   ```\n    x\n\n    y\n    ```', '> *   ```\n>     x\n> \n>     ```', '*   > ```\n    > x\n    >\n    > ```', '12.  ```\n     x\n     ```'];
+      for (const text of settled) assert.strictEqual(isSettledNoteText(text + next), true, JSON.stringify(text));
+    });
+
+    runner.test('リストの中の、本文にも効く印を含むコードブロックは文字で書く', () => {
+      for (const mark of ['$$', '%%']) {
+        assert.strictEqual(isSettledNoteText(`*   \`\`\`\n    ${mark}\n    \`\`\``), false, mark);
+        const pre = `<pre><code>a ${mark}</code></pre>`;
+        const inert = mark === '$$' ? '&#36;&#36;' : '&#37;&#37;';
+        assert.strictEqual(convert(`<ul><li>${pre}</li></ul><p><code>x</code></p>${pre}`), `*   <pre><code>a ${inert}</code></pre>\n    \n\n\`x\`\n\n\`\`\`\na ${mark}\n\`\`\``);
+      }
+      assert.strictEqual(convert('<ul><li><pre><code>$x 5%</code></pre></li></ul>'), '*   ```\n    $x 5%\n    ```');
     });
 
     runner.test('外れたページは、どのコードも囲みを使わない書き方で作り直す', () => {

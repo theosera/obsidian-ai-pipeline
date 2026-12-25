@@ -116,19 +116,28 @@ function isBlankLine(line: string | undefined): boolean {
   return line === undefined || line.replace(LINE_LEAD, '') === '';
 }
 
-/** `start` 行目から始まる囲みの終わりの行。書く側の決めた形でなければ -1。 */
+/** 本文にも効く印を含むコードか。囲みの位置がずれたときに困るので、リストの中では囲みを使わない。 */
+export function hasTextMarkup(code: string): boolean {
+  return /<|\$\$|%%/.test(code);
+}
+
+/**
+ * `start` 行目から始まる囲みの終わりの行。書く側の決めた形でなければ -1。
+ * 2 行目からの頭は、開きの行の頭のリストの印を、同じ幅の空白に替えた字になる。
+ */
 function findFenceEnd(lines: string[], start: number, lead: string, run: string, info: string): number {
-  if (info !== '') return -1;
+  if (info !== '' || !run.startsWith('`') || !/^(?:[ \t>]|[*+-][ \t]|\d{1,9}[.)][ \t])*$/.test(lead)) return -1;
+  const indent = lead.replace(/[^ \t>]/g, ' ');
+  const blankIndent = indent.trimEnd();
   for (let i = start + 1; i < lines.length; i++) {
-    const [, endLead, endRun] = /^([ \t>]*)(`{3,})[^\S\n]*$/.exec(lines[i]) ?? [];
-    if (endRun === undefined || endRun.length < run.length) continue;
+    const line = lines[i];
+    if (!line.startsWith(isBlankLine(line) ? blankIndent : indent)) return -1;
+    if (!line.includes(run)) continue;
     const next = lines[i + 1];
-    if (endRun.length !== run.length || !(isBlankLine(next) || /^[ \t>]*(?:[*+-]|\d{1,9}[.)])[ \t]/.test(next))) return -1;
-    const body = lines.slice(start + 1, i);
-    if (!body.some((line) => line.includes('<'))) return i;
-    // タグの形を含む囲みは、行の先頭 (か引用の印の直後) だけに置く。
-    const settled = /^(?:> )*$/.test(lead) && endLead === lead && isBlankLine(lines[start - 1]) && body.every((line) => line.startsWith(lead));
-    return settled ? i : -1;
+    if (!line.startsWith(indent + run) || !/^[ \t]*$/.test(line.slice(indent.length + run.length))) return -1;
+    if (!(isBlankLine(next) || /^[ \t>]*(?:[*+-]|\d{1,9}[.)])[ \t]/.test(next))) return -1;
+    if (!lines.slice(start + 1, i).some(hasTextMarkup)) return i;
+    return /^(?:> )*$/.test(lead) && isBlankLine(lines[start - 1]) ? i : -1;
   }
   return -1;
 }
@@ -136,9 +145,10 @@ function findFenceEnd(lines: string[], start: number, lead: string, run: string,
 /** 囲みの外の 1 行が、逃がした字・閉じたコード・`toInertCode` の出力だけでできているか。 */
 function isSettledLine(line: string): boolean {
   const token = /\\.|`+|<code>([^<]*)<\/code>/g;
+  let outside = '';
   let last = 0;
   for (let m = token.exec(line); m; m = token.exec(line)) {
-    if (/[<`$]|%%/.test(line.slice(last, m.index))) return false;
+    outside += line.slice(last, m.index);
     if (m[0].startsWith('`')) {
       const run = /`+/g;
       run.lastIndex = token.lastIndex;
@@ -146,15 +156,23 @@ function isSettledLine(line: string): boolean {
       while (end && end[0].length !== m[0].length) end = run.exec(line);
       if (!end || line.slice(token.lastIndex, end.index).includes('<')) return false;
       token.lastIndex = run.lastIndex;
-    } else if (m[1] !== undefined && !isInertText(m[1])) return false;
+      outside += ' ';
+    } else if (m[1] === undefined) {
+      outside += m[0];
+    } else {
+      if (!isInertText(m[1])) return false;
+      outside += ' ';
+    }
     last = token.lastIndex;
   }
-  return !/[<`$]|%%/.test(line.slice(last));
+  outside += line.slice(last);
+  return !outside.includes('%%') && !/[<$]/.test(outside.replace(/\\./g, ''));
 }
 
 /**
- * 変換し終えた本文が、書く側の決めた形だけでできているか。変換の途中は見ず、保存される字だけを
- * 見る。読み切れない形は、すべて false にする。
+ * 変換し終えた本文の、コード・タグ・数式・コメントの印が、書く側の決めた形だけか。変換の途中は
+ * 見ず、保存される字だけを見る。この 4 つで読み切れない形は、すべて false にする。
+ * リンクの形と、`[` や `*` などの記号の逃がしは見ない。そこは変換の側だけが決める。
  */
 export function isSettledNoteText(markdown: string): boolean {
   const text = toDisplayOnlyMarkdown(markdown);
