@@ -6,6 +6,8 @@
  * - x_auth_server:   PKCE code_challenge / 認可URL組立
  */
 import assert from 'node:assert';
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -28,7 +30,8 @@ import {
 import { buildFolderTree, renderFolderTree } from '../x-bookmarks/folder_tree';
 import { parseSelection } from '../x-bookmarks/interactive_picker';
 import { fetchBookmarksViaApi, __test as apiInternals } from '../x-bookmarks/api_client';
-import { saveTokens } from '../x-bookmarks/tokens';
+import { loadTokens, saveTokens, __test as tokenInternals } from '../x-bookmarks/tokens';
+import type { StoredTokens } from '../x-bookmarks/types';
 import {
   newSessionId,
   writeSessionMarker,
@@ -50,13 +53,147 @@ function clearTempTable(table: 'bookmarks' | 'folder_sessions'): void {
   db.exec(`DELETE FROM ${table}`);
 }
 
+function installMemoryKeyring() {
+  const original = tokenInternals.keyring.open;
+  const entries = new Map<string, string>();
+  const store = {
+    entries,
+    opened: new Set<string>(),
+    available: true,
+    restore() { tokenInternals.keyring.open = original; },
+  };
+  tokenInternals.keyring.open = (service, account) => {
+    if (!store.available) throw new Error('Keyring unavailable');
+    const key = JSON.stringify([service, account]);
+    store.opened.add(key);
+    return {
+      getPassword: () => entries.get(key) ?? null,
+      setPassword(value) { entries.set(key, value); },
+    };
+  };
+  return store;
+}
+
+function testTokenStorage(runner: TestRunner, tmpDir: string, store: ReturnType<typeof installMemoryKeyring>) {
+  runner.section('x_bookmarks: Vault ごとの認証保存');
+  const first = { access_token: 'fake-first', refresh_token: 'fake-refresh-first', obtained_at: '2026-01-01T00:00:00Z' };
+  const second = { access_token: 'fake-second', refresh_token: 'fake-refresh-second', obtained_at: first.obtained_at };
+  const file = (root: string) => path.join(root, '__skills', 'pipeline', 'x_tokens.json');
+
+  function save(root: string, tokens: StoredTokens) {
+    setVaultRoot(root);
+    saveTokens(tokens);
+  }
+  function check(root: string, expected: StoredTokens | null) {
+    setVaultRoot(root);
+    assert.ok(isDeepStrictEqual(loadTokens(), expected), 'Vault の保存内容が一致しません');
+  }
+  function test(name: string, body: (a: string, b: string) => void) {
+    runner.test(name, () => {
+      const dir = fs.mkdtempSync(path.join(tmpDir, 'tokens-'));
+      const a = path.join(dir, 'A');
+      const b = path.join(dir, 'B');
+      fs.mkdirSync(a);
+      fs.mkdirSync(b);
+      try {
+        body(a, b);
+      } finally {
+        setVaultRoot(tmpDir);
+        store.available = true;
+        store.entries.clear();
+        store.opened.clear();
+      }
+    });
+  }
+
+  test('Vault を切り替えても読み込みと保管庫の項目削除は独立する', (a, b) => {
+    save(a, first);
+    save(b, second);
+    check(a, first);
+    check(b, second);
+    check(a, first);
+    const [keyA, keyB] = store.entries.keys();
+    assert.strictEqual(store.entries.size, 2);
+    store.entries.delete(keyA);
+    check(a, null);
+    check(b, second);
+    save(a, first);
+    store.entries.delete(keyB);
+    check(b, null);
+    check(a, first);
+  });
+
+  test('ファイルから保管庫への移行は対象の Vault 内で完結する', (a, b) => {
+    store.available = false;
+    save(a, first);
+    assert.ok(fs.existsSync(file(a)));
+    store.available = true;
+    save(b, second);
+    check(a, first);
+    assert.ok(!fs.existsSync(file(a)));
+    check(b, second);
+    check(a, first);
+    assert.strictEqual(store.entries.size, 2);
+  });
+
+  test('同じ Vault では保管庫の同じ項目を上書きする', a => {
+    save(a, first);
+    check(a, first);
+    save(a, second);
+    check(a, second);
+    assert.strictEqual(store.entries.size, 1);
+    assert.ok(!fs.existsSync(file(a)));
+  });
+
+  test('保管庫が使えない場合は Vault ごとのファイルを使う', (a, b) => {
+    store.available = false;
+    save(a, first);
+    save(b, second);
+    check(a, first);
+    check(b, second);
+    check(a, first);
+    assert.strictEqual(store.entries.size, 0);
+    for (const root of [a, b]) {
+      const stat = fs.statSync(file(root));
+      if (process.platform !== 'win32') assert.strictEqual(stat.mode & 0o777, 0o600);
+    }
+  });
+
+  test('末尾の区切りと symlink は同じ Vault の保管庫を参照する', a => {
+    const alias = path.join(path.dirname(a), 'alias');
+    fs.symlinkSync(a, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    save(a, first);
+    check(a + path.sep, first);
+    check(alias, first);
+    assert.strictEqual(store.entries.size, 1);
+  });
+
+  test('保管庫では Vault の印がある項目だけを開く', a => {
+    const unscoped = JSON.stringify(['obsidian-ai-pipeline:x-bookmarks', 'x_oauth_tokens']);
+    const untouched = JSON.stringify(second);
+    store.entries.set(unscoped, untouched);
+    check(a, null);
+    save(a, first);
+    check(a, first);
+    const scope = createHash('sha256').update(fs.realpathSync.native(a)).digest('hex');
+    const scoped = JSON.stringify([`obsidian-ai-pipeline:x-bookmarks:${scope}`, 'x_oauth_tokens']);
+    assert.ok(store.entries.has(scoped));
+    assert.ok(!store.opened.has(unscoped));
+    assert.ok(store.entries.get(unscoped) === untouched);
+  });
+}
+
 export async function run(): Promise<TestSuiteResult> {
   const runner = new TestRunner();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vault-xbm-test-'));
   closeXBookmarksDb(); // getDb() は開いた DB を使い回すので、前のスイートの分を閉じる
+  const savedRoot = peekVaultRoot();
   setVaultRoot(tmpDir);
+  const store = installMemoryKeyring();
 
   try {
+    testTokenStorage(runner, tmpDir, store);
+
     // =====================================================
     // sanitizeFolderName
     // =====================================================
@@ -3509,6 +3646,8 @@ body
 
     return runner.report();
   } finally {
+    store.restore();
+    setVaultRoot(savedRoot);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
