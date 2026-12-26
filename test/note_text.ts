@@ -363,7 +363,7 @@ export function run(): TestSuiteResult {
         '```\nx', '```\nx\n````', '```\nx\n```\ny', '```js\nx\n```', '~~~\nx\n~~~', '````a```b````', 'a\n```\n<b>\n```', ' ```\n<b>\n ```', ' ```\n <b>\n ```', '> ```\n<b>\n> ```', '```\n<b>\n> ```', '*   ```\n    <b>\n    ```',
         // 囲みの外
         'a <b>', 'a <b> \\*', 'a $x `y`', '\\\\<b>', '`<b>`', '`\\<b>`', '`a', '`a``', 'a $x', '\\\\$x', '%%', '\\%%', '%\\%%', '<code>a', '<code>*a*</code>', '<code>&lt;</code>', '<code>a\nb</code>', 'a\0b',
-        'a \\<b>', 'a \\` b', 'https://example.com/\\<b>', 'https://example.com/`x`', 'www.example.com`x`', '[a](https://example.com/)https://example.com/`x`', '`a`https://example.com/`x`', '\\](https://example.com/)`x`',
+        'a \\<b>', 'a \\` b', 'a \\`b`', 'a \\<code>b</code>', 'https://example.com/\\<b>', 'https://example.com/`x`', 'www.example.com`x`', '[a](https://example.com/)https://example.com/`x`', '`a`https://example.com/`x`', '\\](https://example.com/)`x`',
         // 囲みを使わないコード
         '<pre><code>x\n\ny</code></pre>', '<pre><code>x', '<pre><code>x\n*y*</code></pre>', '<pre><code>x</code></pre> y', 'a <pre><code>x</code></pre>',
       ];
