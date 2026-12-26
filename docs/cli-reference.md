@@ -91,7 +91,7 @@ X API v2 はフォルダ一覧・フォルダ内ポストの公式エンドポ�
 
 - **保存先**: `X_Bookmarks/`（既存記事とは完全に別系統）
   - 環境変数 `X_BOOKMARKS_FOLDER` で上書き可能
-  - Router の日付昇格ルール（QUARTERLY=10 / MONTHLY=20）に従い、件数が増えると `X_Bookmarks/Claude Code/2026-Q2` のようなサブフォルダへ自動再編成
+  - Router の日付昇格ルール（QUARTERLY=10 / MONTHLY=20）に従い、件数が増えると分類先が `X_Bookmarks/Claude Code/2026-Q2` のようなサブフォルダになる（グループページは動かさない）
 - **Classifier を通さない**: 短いツイート本文に対する AI 分類は不経済かつノイズ源になるため、固定ルーティング
 - **重複排除**: 既存 URL と同じツイートは `knownUrls` により自動スキップ
 

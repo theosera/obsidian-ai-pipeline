@@ -200,9 +200,6 @@
    ないか。再取得手段を用意する。
 7. **gitignore 整合** — 新しい派生データ/キャッシュファイルは `.gitignore` 済みか
    (派生物・個人データ・secret を commit しない)。
-8. **legacy 重複** — `scripts/*.js` (`classifier.js` / `fetcher.js` / `storage.js`) は TS の
-   旧 JS コピーで、同種のキャッシュ実装 (`cache_control` / `.html_cache` 等) を**二重持ち**
-   する。TS 側を直したら scripts/ 側との乖離 (= どちらが生きているか) を確認する。
 
 ---
 

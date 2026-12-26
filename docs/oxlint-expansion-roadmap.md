@@ -56,10 +56,8 @@
 ## Task 2 — `scripts/**`・`utils/**`・loose `*.js/.cjs/.mjs` を含める
 
 **着手条件**:
-1. これらのユーティリティ/ビルドスクリプトに lint する価値があると判断（型無し JS が多く、
-   `no-floating-promises` 等が誤検出/低価値になりやすい点を許容できるか）。
-2. PR #65 試走では `scripts/*.js` に `no-floating-promises` / `prefer-const` / `no-unused-vars`
-   が多数検出済み（= 取り込むなら事前修正 or `_` リネーム等のクリーンアップが必要）。
+1. これらのユーティリティ/ビルドスクリプトに lint する価値があると判断（`scripts/` に残るのは
+   週次取込の `.ts`。`utils/` の `.cjs` は型が無く、`no-floating-promises` 等が低価値になりやすい）。
 
 **実装**: `.oxlintrc.json` の `ignorePatterns` から該当パターンを段階的に外し、検出を都度修正。
 

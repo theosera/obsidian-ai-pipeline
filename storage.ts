@@ -175,6 +175,20 @@ export function ensureSafePath(proposedRelative: string): string {
   return FALLBACK_PATH;
 }
 
+function lstatOrNull(target: string): fs.Stats | null {
+  return fs.lstatSync(target, { throwIfNoEntry: false }) ?? null;
+}
+
+/** `dir` の中で空いているファイル名の絶対パスを返す (使用中なら `_2`, `_3`, … を付ける)。 */
+export function availablePath(dir: string, fileName: string): string {
+  const { name, ext } = path.parse(fileName);
+  for (let seq = 1; seq < 1000; seq++) {
+    const candidate = path.join(dir, seq === 1 ? fileName : `${name}_${seq}${ext}`);
+    if (lstatOrNull(candidate) === null) return candidate;
+  }
+  throw new Error(`[Storage] ファイル名の空きが見つかりません: "${fileName}"`);
+}
+
 /**
  * 記事ノートの保存先フォルダを決める。`ensureSafePath` の結果のうち、`getVaultFolders` が
  * 分類先として見せないフォルダ (先頭がドット / `__skills`) は Inbox に置き換える。
@@ -193,6 +207,7 @@ export function ensureNoteFolder(proposedRelative: string): string {
 /**
  * dry-run 対応のファイル移動。
  * isDryRun() が true の場合、ログ出力のみでファイルは移動しない。
+ * 移動先に別のファイルがあれば throw する (rename は黙って置き換えるため)。
  */
 export function safeRename(src: string, dest: string): void {
   const vaultRoot = getVaultRoot();
@@ -202,6 +217,12 @@ export function safeRename(src: string, dest: string): void {
   if (isDryRun()) {
     console.log(`  [DRY-RUN] ${relSrc} -> ${relDest}`);
     return;
+  }
+  const existing = lstatOrNull(dest);
+  const source = lstatOrNull(src);
+  // 大文字小文字だけを変える改名は、移動元と同じファイルを指すので通す
+  if (existing !== null && !(source !== null && existing.ino === source.ino && existing.dev === source.dev)) {
+    throw new Error(`[Storage] 移動先に同じ名前のファイルがあります: ${relDest}`);
   }
   fs.renameSync(src, dest);
 }

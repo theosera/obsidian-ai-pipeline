@@ -4,7 +4,7 @@ import path from 'path';
 import { ruleBasedClassify } from './classifier.js';
 import { loadFolderRules, saveFolderRules, getRoutedPath } from './router.js';
 import { loadConfig, getVaultRoot, setDryRun, isDryRun } from './config.js';
-import { safeRename } from './storage.js';
+import { availablePath, safeRename } from './storage.js';
 
 // コンフィグからVAULT_ROOTを読み込む
 const config = loadConfig();
@@ -124,7 +124,7 @@ for (const [baseCat, data] of Object.entries(folderAnalysis)) {
 
      const targetPath = path.join(newAbsoluteDir, fileMeta.fileName);
      if (fileMeta.filePath !== targetPath) {
-        safeRename(fileMeta.filePath, targetPath);
+        safeRename(fileMeta.filePath, availablePath(newAbsoluteDir, fileMeta.fileName));
      }
   });
 }

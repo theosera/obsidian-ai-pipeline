@@ -20,7 +20,7 @@ import os from 'os';
 import crypto from 'crypto';
 import { setVaultRoot, setDryRun, isDryRun } from '../config';
 import { updateVaultTreeSnapshot, safeRename, resetFoldersCache, resetKnownUrlsCache } from '../storage';
-import { loadFolderRules, updateThresholds } from '../router';
+import { applyPromotions, loadFolderRules, planPromotions } from '../router';
 import { setupOutputDirs, writeFailureLog } from '../pipeline/runner';
 import { runSyncPhase } from '../x-bookmarks/session_sync';
 import { ProcessingResult } from '../types';
@@ -122,8 +122,8 @@ function exercisePipelineWriteSurface(vault: string): void {
   writeFailureLog(failures, INTERNAL_LOGS_DIR, 'onetab', '20260710');
 
   // router: 閾値昇格 (migrate + folder_rules.json 永続化)
-  const rules = loadFolderRules();
-  updateThresholds(promotionResults(), rules);
+  const results = promotionResults();
+  applyPromotions(planPromotions(results, loadFolderRules()), results);
 
   // runner: 分類レポート .md 書出
   fs.writeFileSync(path.join(REPORTS_DIR, 'report.md'), '# preview report\n', 'utf8');
@@ -176,12 +176,13 @@ export async function run(): Promise<TestSuiteResult> {
         const before = fs.readFileSync(rulesPath, 'utf8');
 
         setDryRun(true);
-        const rules = loadFolderRules();
-        const updated = updateThresholds(promotionResults(), rules);
+        const results = promotionResults();
+        const plan = planPromotions(results, loadFolderRules());
+        applyPromotions(plan, results);
         setDryRun(false);
 
         // 返り値 (in-memory) では昇格が反映される (routing プレビュー精度のため)
-        assert.strictEqual(updated['Engineer/LLM'], 'monthly', 'in-memory では昇格しているべき');
+        assert.strictEqual(plan.rules['Engineer/LLM'], 'monthly', 'in-memory では昇格しているべき');
         // だが永続ファイルは無改変
         assert.strictEqual(fs.readFileSync(rulesPath, 'utf8'), before, 'dry-run で folder_rules.json が書き換わった');
       } finally {

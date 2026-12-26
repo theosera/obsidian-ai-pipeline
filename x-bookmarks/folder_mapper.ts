@@ -83,7 +83,7 @@ export function sanitizeFolderName(raw: string): string {
     .trim()
     .normalize('NFC')
     .slice(0, 80);
-  return cleaned || '_Unfiled';
+  return cleaned === '' || cleaned === '.' || cleaned === '..' ? '_Unfiled' : cleaned;
 }
 
 /**
