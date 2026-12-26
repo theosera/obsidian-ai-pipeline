@@ -111,7 +111,7 @@ export function generateReport(
     report += `## 🔄 フォルダ整理の予定\n`;
     report += `承認 (y) の後に、既存ノートを日付フォルダへ移動します。q なら何も動きません。\n`;
     for (const { category, rule, moves } of moving) {
-      report += `- **${category}** (${rule}): ${moves.length}件\n`;
+      report += `- **${escapeInlineMarkdown(category, 500)}** (${rule}): ${moves.length}件\n`;
     }
     report += `\n`;
   }

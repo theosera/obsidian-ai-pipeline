@@ -489,6 +489,16 @@ export function run(): TestSuiteResult {
       assert.deepStrictEqual(parseReportItems(report).map((i) => i.url), [PAGE_URL]);
     });
 
+    runner.test('フォルダ整理の予定の行も、フォルダの名は文字どおり', () => {
+      const line = (category: string): string => {
+        const report = generateReport([result({})], {}, 'OneTab', [{ category, rule: 'quarterly', moves: [{ source: 'a.md', targetDir: 'b' }] }]);
+        assert.deepStrictEqual(parseReportItems(report).map((i) => [i.folder, i.url]), [['Engineer/LLM', PAGE_URL]]);
+        return report.split('\n').find((l) => l.startsWith('- **') && l.endsWith('1件') && l.includes('quarterly')) ?? '';
+      };
+      assert.strictEqual(line('Engineer/LLM'), '- **Engineer/LLM** (quarterly): 1件');
+      assert.strictEqual(line('a `b` <c> %% d_e'), '- **a &#96;b&#96; &#60;c\\> \\%\\% d\\_e** (quarterly): 1件');
+    });
+
     runner.test('題の中のリンクの形で、読み戻す URL は変わらない', () => {
       const report = generateReport([result({ title: 'a](https://evil.example/) b' })]);
       assert.deepStrictEqual(parseReportItems(report).map((i) => i.url), [PAGE_URL]);
