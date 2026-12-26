@@ -251,16 +251,16 @@ export function run(): TestSuiteResult {
       // 間にリンクや画像が在っても、URL は続いている
       const image = '<img src="https://example.com/a.png" alt="i">';
       for (const url of ['https://example.com/', 'www.example.com/']) {
-        for (const between of [link, `${link}の`, `の${link}`, image, `<em>${link}</em>`, `${link}${link}`, `<a href="https://example.com/">${image}</a>`]) {
+        for (const between of [link, link.replace('>t<', '>two words<'), `${link}の`, `の${link}`, image, `<em>${link}</em>`, `${link}${link}`, `<a href="https://example.com/">${image}</a>`]) {
           const out = convert(`<p>a ${url}${between}<code>x</code>b<code>y</code></p>`);
           assert.ok(out.endsWith(' `x`b`y`'), JSON.stringify(out));
         }
       }
       const codeLink = '<a href="https://example.com/"><code>c</code></a>';
-      assert.strictEqual(convert(`<p>a https://example.com/${codeLink}<code>x</code></p>`), 'a https://example.com/[ `c`](https://example.com/)`x`');
-      // URL の後ろでなければ、空白は足さない
-      assert.strictEqual(convert(`<p>${codeLink}と${codeLink}の<code>x</code></p>`), '[`c`](https://example.com/)と[`c`](https://example.com/)の`x`');
-      assert.strictEqual(convert(`<p>${image}の<code>x</code><a href="https://example.com/">${image}</a>の<code>y</code></p>`), '![i](https://example.com/a.png)の`x`[![i](https://example.com/a.png)](https://example.com/)の`y`');
+      assert.strictEqual(convert(`<p>a https://example.com/${codeLink}<code>x</code></p>`), 'a https://example.com/[ `c`](https://example.com/) `x`');
+      // リンクの始まりが前に切れている時は、URL の後ろでなくても空白を置く (`[` が URL の一部かもしれない)
+      assert.strictEqual(convert(`<p>${codeLink}と${codeLink}の<code>x</code></p>`), '[`c`](https://example.com/)と[ `c`](https://example.com/)の `x`');
+      assert.strictEqual(convert(`<p>${image}の<code>x</code><a href="https://example.com/">${image}</a>の<code>y</code></p>`), '![i](https://example.com/a.png)の`x`[![i](https://example.com/a.png)](https://example.com/)の `y`');
       assert.strictEqual(convert('<p><a href="https://example.com/">https://example.com/[a]</a>の<code>x</code></p>'), '[https://example.com/\\[a\\]](https://example.com/)の`x`');
       assert.strictEqual(convert('<p><a href="https://example.com/">https://example.com/</a>の<code>x</code></p>'), '[https://example.com/](https://example.com/)の`x`');
       assert.strictEqual(convert('<p>https://example.com/ の<code>x</code><br>b<code>y</code></p>'), 'https://example.com/ の`x`  \nb`y`');
@@ -378,6 +378,7 @@ export function run(): TestSuiteResult {
         // 囲みの外
         'a <b>', 'a <b> \\*', 'a $x `y`', '\\\\<b>', '`<b>`', '`\\<b>`', '`a', '`a``', 'a $x', '\\\\$x', '%%', '\\%%', '%\\%%', '<code>a', '<code>*a*</code>', '<code>&lt;</code>', '<code>a\nb</code>', 'a\0b',
         'a \\<b>', 'a \\` b', 'a \\`b`', 'a \\<code>b</code>', 'https://example.com/\\<b>', 'https://example.com/`x`', 'www.example.com`x`', '[a](https://example.com/)https://example.com/`x`', '`a`https://example.com/`x`', '\\](https://example.com/)`x`', 'https://example.com/[a](https://example.com/)`x`', 'https://example.com/![a](https://example.com/)の`x`',
+        'https://example.com/[a b](https://example.com/)`x`', '\\[https://example.com/](https://example.com/)`x`',
         // 囲みを使わないコード
         '<pre><code>x\n\ny</code></pre>', '<pre><code>x', '<pre><code>x\n*y*</code></pre>', '<pre><code>x</code></pre> y', 'a <pre><code>x</code></pre>',
       ];
