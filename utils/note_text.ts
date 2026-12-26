@@ -74,17 +74,16 @@ export function escapeInlineMarkdown(value: string, maxLength?: number): string 
     .replace(/[<`]/g, toCharacterReference);
 }
 
-/** `[字](リンク先)` の、字の終わりからリンク先の終わりまで。 */
-const LINK_TARGET = /(?<!\\)\]\((?:\\[()]|[^\\()])*\)/g;
+/** `[字](リンク先)`。字の始まりが前に切れていれば、`](リンク先)` だけ。 */
+const LINK = /(?<!\\)(?:\[(?:\\.|[^\\[\]])*)?\]\((?:\\[()]|[^\\()])*\)/g;
 
 /**
  * 字の終わりが、リンクの形にしていない URL の途中か。そういう URL は空白か `<` まで続くので、
- * すぐ後ろに置いたコードの囲みも URL の一部として読まれる。
+ * 後ろに置いたリンクも、コードの囲みも、URL の一部として読まれる。
  */
 export function endsInBareUrl(text: string): boolean {
   const run = text.split(/[ \t\n<]/).pop() ?? '';
-  const rest = run.replace(LINK_TARGET, ' ').split(' ').pop() ?? '';
-  return /:\/\/|www\./i.test(rest);
+  return /:\/\/|www\./i.test(run.replace(LINK, ' '));
 }
 
 /** リンク先に残す字: URL に使える記号・英数字と、日本語などの文字。ほかは百分率符号化する。 */

@@ -248,6 +248,20 @@ export function run(): TestSuiteResult {
       const link = '<a href="https://example.com/a_(b)">t</a>';
       assert.strictEqual(convert(`<p>a ${link}の<code>x</code></p>`), 'a [t](https://example.com/a_\\(b\\))の`x`');
       assert.strictEqual(convert(`<p>${link}https://example.com/<code>x</code></p>`), '[t](https://example.com/a_\\(b\\))https://example.com/ `x`');
+      // 間にリンクや画像が在っても、URL は続いている
+      const image = '<img src="https://example.com/a.png" alt="i">';
+      for (const url of ['https://example.com/', 'www.example.com/']) {
+        for (const between of [link, `${link}の`, `の${link}`, image, `<em>${link}</em>`, `${link}${link}`, `<a href="https://example.com/">${image}</a>`]) {
+          const out = convert(`<p>a ${url}${between}<code>x</code>b<code>y</code></p>`);
+          assert.ok(out.endsWith(' `x`b`y`'), JSON.stringify(out));
+        }
+      }
+      const codeLink = '<a href="https://example.com/"><code>c</code></a>';
+      assert.strictEqual(convert(`<p>a https://example.com/${codeLink}<code>x</code></p>`), 'a https://example.com/[ `c`](https://example.com/)`x`');
+      // URL の後ろでなければ、空白は足さない
+      assert.strictEqual(convert(`<p>${codeLink}と${codeLink}の<code>x</code></p>`), '[`c`](https://example.com/)と[`c`](https://example.com/)の`x`');
+      assert.strictEqual(convert(`<p>${image}の<code>x</code><a href="https://example.com/">${image}</a>の<code>y</code></p>`), '![i](https://example.com/a.png)の`x`[![i](https://example.com/a.png)](https://example.com/)の`y`');
+      assert.strictEqual(convert('<p><a href="https://example.com/">https://example.com/[a]</a>の<code>x</code></p>'), '[https://example.com/\\[a\\]](https://example.com/)の`x`');
       assert.strictEqual(convert('<p><a href="https://example.com/">https://example.com/</a>の<code>x</code></p>'), '[https://example.com/](https://example.com/)の`x`');
       assert.strictEqual(convert('<p>https://example.com/ の<code>x</code><br>b<code>y</code></p>'), 'https://example.com/ の`x`  \nb`y`');
       assert.strictEqual(convert('<p>https://example.com/</p><p>の<code>x</code></p>'), 'https://example.com/\n\nの`x`');
@@ -363,7 +377,7 @@ export function run(): TestSuiteResult {
         '```\nx', '```\nx\n````', '```\nx\n```\ny', '```js\nx\n```', '~~~\nx\n~~~', '````a```b````', 'a\n```\n<b>\n```', ' ```\n<b>\n ```', ' ```\n <b>\n ```', '> ```\n<b>\n> ```', '```\n<b>\n> ```', '*   ```\n    <b>\n    ```',
         // 囲みの外
         'a <b>', 'a <b> \\*', 'a $x `y`', '\\\\<b>', '`<b>`', '`\\<b>`', '`a', '`a``', 'a $x', '\\\\$x', '%%', '\\%%', '%\\%%', '<code>a', '<code>*a*</code>', '<code>&lt;</code>', '<code>a\nb</code>', 'a\0b',
-        'a \\<b>', 'a \\` b', 'a \\`b`', 'a \\<code>b</code>', 'https://example.com/\\<b>', 'https://example.com/`x`', 'www.example.com`x`', '[a](https://example.com/)https://example.com/`x`', '`a`https://example.com/`x`', '\\](https://example.com/)`x`',
+        'a \\<b>', 'a \\` b', 'a \\`b`', 'a \\<code>b</code>', 'https://example.com/\\<b>', 'https://example.com/`x`', 'www.example.com`x`', '[a](https://example.com/)https://example.com/`x`', '`a`https://example.com/`x`', '\\](https://example.com/)`x`', 'https://example.com/[a](https://example.com/)`x`', 'https://example.com/![a](https://example.com/)の`x`',
         // 囲みを使わないコード
         '<pre><code>x\n\ny</code></pre>', '<pre><code>x', '<pre><code>x\n*y*</code></pre>', '<pre><code>x</code></pre> y', 'a <pre><code>x</code></pre>',
       ];
@@ -421,7 +435,7 @@ export function run(): TestSuiteResult {
 
     runner.test('長い入力でも確かめの時間が延びない', () => {
       const start = process.hrtime.bigint();
-      for (const unit of ['`', '` ', '`` ` ', '\\', '`a`', '](', '[a](b)`a`', '\\a`a`', 'www.', '<code>', '<code>x</code>', '<pre><code>\n', '```\n', '````\n```\n', '> ', '&#', '$', '\n']) isSettledNoteText(unit.repeat(100_000) + 'x');
+      for (const unit of ['`', '` ', '`` ` ', '\\', '`a`', '](', '[a](b)`a`', '[a](', '[\\]', '\\a`a`', 'www.', '<code>', '<code>x</code>', '<pre><code>\n', '```\n', '````\n```\n', '> ', '&#', '$', '\n']) isSettledNoteText(unit.repeat(100_000) + 'x');
       assert.ok(Number(process.hrtime.bigint() - start) / 1e6 < 5_000);
     });
 
