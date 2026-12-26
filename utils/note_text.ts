@@ -62,11 +62,29 @@ export function toSingleLine(value: string, maxLength = 300): string {
   return chars.length <= maxLength ? line : `${chars.slice(0, maxLength - 1).join('')}…`;
 }
 
+/** 文字参照。前後に何があっても、Markdown の印や HTML のタグとして読まれない。 */
+export function toCharacterReference(character: string): string {
+  return `&#${character.codePointAt(0)};`;
+}
+
 /** 1 行の欄を、記号も含めて文字どおりに表示される Markdown にする。 */
 export function escapeInlineMarkdown(value: string, maxLength?: number): string {
   return toSingleLine(value, maxLength)
-    .replace(/<%/g, '< %')
-    .replace(/[\\`~[\]()<>$%*_]/g, '\\$&');
+    .replace(/[\\~[\]()>$%*_]/g, '\\$&')
+    .replace(/[<`]/g, toCharacterReference);
+}
+
+/** `[字](リンク先)` の、字の終わりからリンク先の終わりまで。 */
+const LINK_TARGET = /(?<!\\)\]\((?:\\[()]|[^\\()])*\)/g;
+
+/**
+ * 字の終わりが、リンクの形にしていない URL の途中か。そういう URL は空白か `<` まで続くので、
+ * すぐ後ろに置いたコードの囲みも URL の一部として読まれる。
+ */
+export function endsInBareUrl(text: string): boolean {
+  const run = text.split(/[ \t\n<]/).pop() ?? '';
+  const rest = run.replace(LINK_TARGET, ' ').split(' ').pop() ?? '';
+  return /:\/\/|www\./i.test(rest);
 }
 
 /** リンク先に残す字: URL に使える記号・英数字と、日本語などの文字。ほかは百分率符号化する。 */
@@ -94,7 +112,7 @@ const NOT_INERT_CHARACTER = /[^\p{L}\p{M}\p{N}\n .,;'"()?/+!-]/gu;
  */
 export function toInertCode(code: string): string {
   const text = code.replace(/^(\s*)(\$=|=(?![=>]))/, '$1\\$2');
-  const inert = text.replace(NOT_INERT_CHARACTER, (c) => `&#${c.codePointAt(0)};`);
+  const inert = text.replace(NOT_INERT_CHARACTER, toCharacterReference);
   return `<code>${inert}</code>`;
 }
 
@@ -145,28 +163,30 @@ function findFenceEnd(lines: string[], start: number, lead: string, run: string,
 /** 囲みの外の 1 行が、逃がした字・閉じたコード・`toInertCode` の出力だけでできているか。 */
 function isSettledLine(line: string): boolean {
   const token = /\\.|`+|<code>([^<]*)<\/code>/g;
-  let outside = '';
+  const segments = ['']; // コードで区切った、囲みの外の字
   let last = 0;
   for (let m = token.exec(line); m; m = token.exec(line)) {
-    outside += line.slice(last, m.index);
+    segments[segments.length - 1] += line.slice(last, m.index);
     if (m[0].startsWith('`')) {
+      if (endsInBareUrl(segments[segments.length - 1])) return false;
       const run = /`+/g;
       run.lastIndex = token.lastIndex;
       let end = run.exec(line);
       while (end && end[0].length !== m[0].length) end = run.exec(line);
       if (!end || line.slice(token.lastIndex, end.index).includes('<')) return false;
       token.lastIndex = run.lastIndex;
-      outside += ' ';
+      segments.push('');
     } else if (m[1] === undefined) {
-      outside += m[0];
+      segments[segments.length - 1] += m[0];
     } else {
       if (!isInertText(m[1])) return false;
-      outside += ' ';
+      segments.push('');
     }
     last = token.lastIndex;
   }
-  outside += line.slice(last);
-  return !outside.includes('%%') && !/[<$]/.test(outside.replace(/\\./g, ''));
+  const outside = segments.join(' ') + line.slice(last);
+  // `<` とバッククォートは、逆斜線を付けた形も認めない。前の URL が逆斜線まで読むと、印に戻る。
+  return !/[<`]|%%/.test(outside) && !outside.replace(/\\./g, '').includes('$');
 }
 
 /**

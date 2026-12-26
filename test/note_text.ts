@@ -111,7 +111,14 @@ export function run(): TestSuiteResult {
 
     runner.test('文字としての < はタグにならない', () => {
       const { content = '' } = extractAndConvert(page('<p>see &lt;iframe src="https://example.com"&gt; and &lt;b&gt;</p>'), PAGE_URL);
-      assert.strictEqual(/(?<!\\)<\/?[a-z]/i.test(content), false, content);
+      assert.strictEqual(content.includes('<'), false, content);
+    });
+
+    runner.test('URL のすぐ後ろの字も、文字のまま', () => {
+      for (const url of ['https://example.com/', 'http://example.com', 'www.example.com/a', 'HTTPS://EXAMPLE.COM/']) {
+        const { content = '' } = extractAndConvert(page(`<p>${url}&lt;b&gt; ${url}<i>&lt;b&gt;</i> ${url}\`x\`</p>`), PAGE_URL);
+        assert.ok(content.includes(`${url}&#60;b> ${url}_&#60;b>_ ${url}&#96;x&#96;`), content);
+      }
     });
 
     runner.test('テンプレートの印は本文にも頭の欄にも残らない', () => {
@@ -230,6 +237,22 @@ export function run(): TestSuiteResult {
       assert.strictEqual(convert('<p>a <code>x</code><code>`y</code> b</p>'), 'a `x` `` `y `` b');
       assert.strictEqual(convert('<p>a <span><code>x</code></span><code>`y</code> b</p>'), 'a `x` `` `y `` b');
       assert.strictEqual(convert('<p>a <code>x <code>y</code></code>, <code>z</code></p>'), 'a `x y`, `z`');
+      assert.strictEqual(convert('<p><code>x</code><code>y</code></p>'), '`x` `y`');
+    });
+
+    runner.test('URL とコードはつながらない', () => {
+      for (const url of ['https://example.com/', 'www.example.com', 'WWW.example.com', 'https://example.com/の', 'https://example.com/<b>a</b>', 'https://example.com/a\u3000b']) {
+        const out = convert(`<p>a ${url}<code>x</code>b<code>y</code></p>`);
+        assert.ok(out.endsWith(' `x`b`y`'), JSON.stringify(out));
+      }
+      const link = '<a href="https://example.com/a_(b)">t</a>';
+      assert.strictEqual(convert(`<p>a ${link}の<code>x</code></p>`), 'a [t](https://example.com/a_\\(b\\))の`x`');
+      assert.strictEqual(convert(`<p>${link}https://example.com/<code>x</code></p>`), '[t](https://example.com/a_\\(b\\))https://example.com/ `x`');
+      assert.strictEqual(convert('<p><a href="https://example.com/">https://example.com/</a>の<code>x</code></p>'), '[https://example.com/](https://example.com/)の`x`');
+      assert.strictEqual(convert('<p>https://example.com/ の<code>x</code><br>b<code>y</code></p>'), 'https://example.com/ の`x`  \nb`y`');
+      assert.strictEqual(convert('<p>https://example.com/</p><p>の<code>x</code></p>'), 'https://example.com/\n\nの`x`');
+      assert.strictEqual(convert(`<p>https://example.com/<code>${TAG}</code>の<code>x</code></p>`), 'https://example.com/<code>&#60;b&#62;</code>の`x`');
+      assert.strictEqual(convert('<p>](https://example.com/)<code>x</code></p>'), '\\](https://example.com/) `x`');
     });
 
     runner.test('行の中の要素に入ったコードブロックも、囲みは行の先頭から', () => {
@@ -323,7 +346,8 @@ export function run(): TestSuiteResult {
 
     runner.test('決めた形の本文は通る', () => {
       const settled = [
-        '', 'a', 'a\rb', 'a \\<b\\> \\$x \\%\\% 5% \\` \\\\', '`a > b` and `` `y `` b', '`$$ %%` b', '```\n$$ %%\n<b>\n```', '```\n<b>\n```', 'a\n\n```\n<b>\n\nx\n```\n\nb',
+        '', 'a', 'a\rb', 'a &#60;b\\> \\$x \\%\\% 5% &#96; \\\\', '`a > b` and `` `y `` b', '`https://example.com/`', '[a](https://example.com/)の`x`', 'https://example.com/ `x`',
+        '`https://example.com/`の`x`', 'https://example.com/<code>x</code>の`y`', '`$$ %%` b', '```\n$$ %%\n<b>\n```', '```\n<b>\n```', 'a\n\n```\n<b>\n\nx\n```\n\nb',
         '> a\n> \n> ```\n> <b>\n> \n> x\n> ```', '> > ```\n> > <b>\n> > ```', '````\n<b>\n```\n````', '*   ```\n    x\n    ```\n*   b', '1.  a\n    \n    ```\n    x\n    ```\n2.  b',
         'a <code>&#60;b&#62; x</code> b', '<pre><code>&#60;b&#62;\n&#32;\nx</code></pre>', '*   <pre><code>x\n    &#32;\n    y</code></pre>\n*   b', '> <pre><code>x\n> y</code></pre>',
       ];
@@ -339,6 +363,7 @@ export function run(): TestSuiteResult {
         '```\nx', '```\nx\n````', '```\nx\n```\ny', '```js\nx\n```', '~~~\nx\n~~~', '````a```b````', 'a\n```\n<b>\n```', ' ```\n<b>\n ```', ' ```\n <b>\n ```', '> ```\n<b>\n> ```', '```\n<b>\n> ```', '*   ```\n    <b>\n    ```',
         // 囲みの外
         'a <b>', 'a <b> \\*', 'a $x `y`', '\\\\<b>', '`<b>`', '`\\<b>`', '`a', '`a``', 'a $x', '\\\\$x', '%%', '\\%%', '%\\%%', '<code>a', '<code>*a*</code>', '<code>&lt;</code>', '<code>a\nb</code>', 'a\0b',
+        'a \\<b>', 'a \\` b', 'https://example.com/\\<b>', 'https://example.com/`x`', 'www.example.com`x`', '[a](https://example.com/)https://example.com/`x`', '`a`https://example.com/`x`', '\\](https://example.com/)`x`',
         // 囲みを使わないコード
         '<pre><code>x\n\ny</code></pre>', '<pre><code>x', '<pre><code>x\n*y*</code></pre>', '<pre><code>x</code></pre> y', 'a <pre><code>x</code></pre>',
       ];
@@ -396,7 +421,7 @@ export function run(): TestSuiteResult {
 
     runner.test('長い入力でも確かめの時間が延びない', () => {
       const start = process.hrtime.bigint();
-      for (const unit of ['`', '` ', '`` ` ', '\\', '<code>', '<code>x</code>', '<pre><code>\n', '```\n', '````\n```\n', '> ', '&#', '$', '\n']) isSettledNoteText(unit.repeat(100_000) + 'x');
+      for (const unit of ['`', '` ', '`` ` ', '\\', '`a`', '](', '[a](b)`a`', '\\a`a`', 'www.', '<code>', '<code>x</code>', '<pre><code>\n', '```\n', '````\n```\n', '> ', '&#', '$', '\n']) isSettledNoteText(unit.repeat(100_000) + 'x');
       assert.ok(Number(process.hrtime.bigint() - start) / 1e6 < 5_000);
     });
 
@@ -408,7 +433,8 @@ export function run(): TestSuiteResult {
     });
 
     runner.test('記号は文字どおりに出る', () => {
-      assert.strictEqual(escapeInlineMarkdown('a](b) `c` ~~d~~ $= %%'), 'a\\]\\(b\\) \\`c\\` \\~\\~d\\~\\~ \\$= \\%\\%');
+      assert.strictEqual(escapeInlineMarkdown('a](b) `c` ~~d~~ $= %%'), 'a\\]\\(b\\) &#96;c&#96; \\~\\~d\\~\\~ \\$= \\%\\%');
+      assert.strictEqual(escapeInlineMarkdown('https://example.com/<b> <% 1'), 'https://example.com/&#60;b\\> &#60;\\% 1');
     });
 
     runner.test('リンク先は 1 語のまま', () => {

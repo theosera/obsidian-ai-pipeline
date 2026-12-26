@@ -3,10 +3,12 @@ import { JSDOM } from 'jsdom';
 import TurndownService from 'turndown';
 import { ArticleData } from './types';
 import {
+  endsInBareUrl,
   hasTextMarkup,
   normalizeLineBreaks,
   normalizeLinkCharacters,
   settleNoteText,
+  toCharacterReference,
   toInertCode,
   toInertCodeBlock,
   toSingleLine,
@@ -20,15 +22,16 @@ const turndownService = new TurndownService({
 // 既定の escape が残す記号も文字どおりにする。表 (`|`)・数式 (`$`)・コメント (`%%`) は、
 // 始まるとコードの囲みより先に読まれることがある。`%` は、続くか、隣の要素とつながりうる時だけ。
 // `-` と `:` だけの行は、隣の要素とつながると表や見出しの線になる。
+// `<` とバッククォートは文字参照で書く。逆斜線は、前に URL があるとその一部として読まれる。
 const escapeText = turndownService.escape.bind(turndownService);
 turndownService.escape = (text: string): string =>
-  text.replace(/[^~<|$]+|[~<|$]/g, (part) =>
-    /^[~<|$]$/.test(part)
-      ? `\\${part}`
-      : escapeText(part)
-          .replace(/^%|%$|%(?=%)|(?<=%)%/g, '\\$&')
-          .replace(/^[-:\\ \t]+$/gm, (line) => line.replace(/\\?-/g, '\\-'))
-  );
+  text.replace(/[^~<`|$]+|[~<`|$]/g, (part) => {
+    if (part === '<' || part === '`') return toCharacterReference(part);
+    if (/^[~|$]$/.test(part)) return `\\${part}`;
+    return escapeText(part)
+      .replace(/^%|%$|%(?=%)|(?<=%)%/g, '\\$&')
+      .replace(/^[-:\\ \t]+$/gm, (line) => line.replace(/\\?-/g, '\\-'));
+  });
 
 /** コードの中のどの位置のバッククォートの並びよりも長い囲み。 */
 function codeFence(code: string, minLength: number): string {
@@ -144,11 +147,17 @@ function normalizeCodeStructure(root: HTMLElement): void {
 
 function convertTree(content: HTMLElement, inertCode: boolean): string {
   if (inertCode) content.setAttribute(INERT_CODE_ATTRIBUTE, '');
-  // 隣り合うコードは空白で分ける。つながると、囲みの長さが変わって途中で切れる。
-  return turndownService
-    .turndown(content)
-    .replaceAll(CODE_EDGE + CODE_EDGE, ' ')
-    .replaceAll(CODE_EDGE, '');
+  // 奇数番目がコード。すぐ前がコードか URL なら空白で分ける。つながると、囲みの長さが変わるか、
+  // 囲みの始まりが URL の一部になって、途中で切れる。
+  const parts = turndownService.turndown(content).split(CODE_EDGE);
+  return parts
+    .map((part, i) => {
+      if (i % 2 === 0) return part;
+      const before = parts[i - 1];
+      const joined = before === '' ? i > 1 : endsInBareUrl(before);
+      return joined ? ` ${part}` : part;
+    })
+    .join('');
 }
 
 function optionalLine(value: string | null | undefined, maxLength?: number): string | undefined {
