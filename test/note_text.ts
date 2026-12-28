@@ -242,6 +242,9 @@ export function run(): TestSuiteResult {
         `<pre><!-- c -->${lines}</pre>`,
         `<div class="highlight"><pre><span></span>${lines.replace('x', '<span class="n">x</span>')}\n</pre></div>`,
         `<pre><span></span><code>${lines}</code></pre>`,
+        // 行の頭ごとに、行番号の飛び先が入った形
+        `<pre><span></span>${lines.replace(/^/gm, '<a name="l" href="#l"></a>')}</pre>`,
+        `<pre><span></span><code>${lines.replace(/^/gm, '<a id="l" name="l" href="#l"><span></span></a>')}</code></pre>`,
         `<pre><code>${lines.replaceAll('\n', '\n</code><code>')}</code></pre>`,
       ];
       for (const form of forms) assert.strictEqual(convert(form), block, form);
@@ -259,6 +262,8 @@ export function run(): TestSuiteResult {
       const link = '<a href="https://example.com/a">t</a>';
       assert.strictEqual(convert(`<pre>see ${link}</pre>`), 'see [t](https://example.com/a)');
       assert.strictEqual(convert('<pre>x <img src="https://example.com/a.png" alt="i"></pre>'), 'x ![i](https://example.com/a.png)');
+      const image = '<a href="https://example.com/a"><img src="https://example.com/a.png" alt="i"></a>';
+      assert.strictEqual(convert(`<pre>x ${image}</pre>`), 'x [![i](https://example.com/a.png)](https://example.com/a)');
       assert.strictEqual(convert('<p>a</p><pre> \n </pre><p>b</p>').includes('```'), false);
     });
 

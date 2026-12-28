@@ -124,12 +124,20 @@ const TEXT_ELEMENTS: ReadonlySet<string> = new Set([
   'SUB', 'SUP', 'TT', 'U', 'VAR', 'WBR',
 ]);
 
+function holdsOnlyText(el: Element): boolean {
+  return Array.from(el.querySelectorAll('*')).every((child) => TEXT_ELEMENTS.has(child.nodeName));
+}
+
 /**
  * 字だけでできた `pre` を、どれも `code` が 1 つ入った形にそろえる。そろえないと、字下げした行が
  * コードとして表示され、逃がした字がそのまま見える。リンクや画像を含む `pre` は、失わないように変えない。
+ * 行の頭に置かれた、字も画像も無いリンク (行番号の飛び先) は、見えないので外す。
  */
 function wrapPreformattedText(pre: HTMLElement): void {
-  if (Array.from(pre.querySelectorAll('*')).some((el) => !TEXT_ELEMENTS.has(el.nodeName))) return;
+  for (const link of pre.querySelectorAll('a')) {
+    if (link.textContent === '' && holdsOnlyText(link)) link.remove();
+  }
+  if (!holdsOnlyText(pre)) return;
   for (const br of pre.querySelectorAll('br')) br.replaceWith('\n');
   const code = pre.ownerDocument.createElement('code');
   while (pre.firstChild) code.append(pre.firstChild);
