@@ -13,6 +13,7 @@ import { run as runClassifier } from './test/classifier';
 import { run as runPolicy } from './test/policy';
 import { run as runRouter } from './test/router';
 import { run as runStorage } from './test/storage';
+import { run as runNoteText } from './test/note_text';
 import { run as runXBookmarks } from './test/x_bookmarks';
 import { run as runThreatReports } from './test/threat_reports';
 import { run as runThreatRelevance } from './test/threat_reports_relevance';
@@ -43,6 +44,7 @@ const suites: Suite[] = [
   { name: 'Policy', run: runPolicy },
   { name: 'Router', run: runRouter },
   { name: 'Storage', run: runStorage },
+  { name: 'NoteText', run: runNoteText },
   { name: 'XBookmarks', run: runXBookmarks },
   { name: 'ThreatReports', run: runThreatReports },
   { name: 'ThreatRelevance', run: runThreatRelevance },

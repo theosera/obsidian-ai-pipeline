@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { ArticleData } from './types';
 import { getVaultRoot, isDryRun } from './config';
+import { toDisplayOnlyMarkdown } from './utils/note_text';
 
 const FALLBACK_PATH = 'Clippings/Inbox';
 
@@ -189,6 +190,21 @@ export function availablePath(dir: string, fileName: string): string {
 }
 
 /**
+ * 記事ノートの保存先フォルダを決める。`ensureSafePath` の結果のうち、`getVaultFolders` が
+ * 分類先として見せないフォルダ (先頭がドット / `__skills`) は Inbox に置き換える。
+ * 大文字小文字を区別しないファイルシステムで同じ場所を指す表記も、NFKC でそろえて比べる。
+ */
+export function ensureNoteFolder(proposedRelative: string): string {
+  const safePath = ensureSafePath(proposedRelative);
+  const reserved = safePath
+    .split(path.sep)
+    .some((segment) => segment.startsWith('.') || segment.normalize('NFKC').trim().toLowerCase() === '__skills');
+  if (!reserved) return safePath;
+  console.error(`[Storage] 記事の保存先にできないフォルダです。${FALLBACK_PATH} に保存します`);
+  return FALLBACK_PATH;
+}
+
+/**
  * dry-run 対応のファイル移動。
  * isDryRun() が true の場合、ログ出力のみでファイルは移動しない。
  * 移動先に別のファイルがあれば throw する (rename は黙って置き換えるため)。
@@ -222,7 +238,7 @@ export function saveMarkdown(articleData: ArticleData, folderPath: string): stri
   const date = new Date();
 
   // パストラバーサル防止: AI出力パスを検証
-  const finalPath = ensureSafePath(folderPath);
+  const finalPath = ensureNoteFolder(folderPath);
 
   const fullDirPath = path.join(vaultRoot, finalPath);
 
@@ -285,7 +301,7 @@ export function saveMarkdown(articleData: ArticleData, folderPath: string): stri
 
   const frontmatter = `---
 title: "${escapeFrontmatter(articleData.title || '')}"
-source: "${articleData.url || ''}"
+source: "${(articleData.url || '').replace(/</g, '%3C')}"
 author:${siteLink}
 published: ${pubDate}
 created: ${today}
@@ -296,7 +312,7 @@ tags:
 
 `;
 
-  const body = frontmatter + (articleData.content || '');
+  const body = frontmatter + toDisplayOnlyMarkdown(articleData.content || '');
   fs.writeFileSync(resolvedFilePath, body, 'utf8');
   // A2: 保存できた URL を dedup 集合へ即反映 (本番経路の更新口)。
   // 集合未初期化なら no-op (次回 getKnownUrls が全走査で構築する)。
@@ -311,7 +327,8 @@ export function escapeFrontmatter(str: string): string {
     .replace(/"/g, '\\"')             // ダブルクォートをエスケープ
     .replace(/\n/g, ' ')              // 改行をスペースに変換（YAML構造破壊防止）
     .replace(/\r/g, '')               // CRを除去
-    .replace(/---/g, '\\-\\-\\-');    // YAMLセパレータを無害化
+    .replace(/---/g, '\\-\\-\\-')     // YAMLセパレータを無害化
+    .replace(/<%/g, '< %');           // 文字として表示する
 }
 
 let cachedFolders: string[] | null = null;
