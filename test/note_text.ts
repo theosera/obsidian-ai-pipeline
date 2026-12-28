@@ -239,6 +239,8 @@ export function run(): TestSuiteResult {
       const forms = [
         `<pre>${lines}</pre>`,
         `<pre>${lines}\n</pre>`,
+        `<pre>${lines.replaceAll('\n', '<br>')}</pre>`,
+        `<pre><code>${lines.replaceAll('\n', '<br>')}</code></pre>`,
         `<pre><!-- c -->${lines}</pre>`,
         `<div class="highlight"><pre><span></span>${lines.replace('x', '<span class="n">x</span>')}\n</pre></div>`,
         `<pre><span></span><code>${lines}</code></pre>`,
@@ -248,7 +250,7 @@ export function run(): TestSuiteResult {
         `<pre><code>${lines.replaceAll('\n', '\n</code><code>')}</code></pre>`,
       ];
       for (const form of forms) assert.strictEqual(convert(form), block, form);
-      assert.strictEqual(convert('<pre>x<br>    y &lt; z</pre>'), '```\nx\n    y < z\n```');
+      assert.strictEqual(convert('<pre>x<a href="#1"><br></a>    y<a href="#2"> </a>z</pre>'), '```\nx\n    y z\n```');
       assert.strictEqual(convert(`<ul><li>a<pre>x\n\n    y</pre></li></ul>`), '*   a\n    \n    ```\n    x\n    \n        y\n    ```');
     });
 

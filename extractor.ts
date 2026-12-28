@@ -135,10 +135,9 @@ function holdsOnlyText(el: Element): boolean {
  */
 function wrapPreformattedText(pre: HTMLElement): void {
   for (const link of pre.querySelectorAll('a')) {
-    if (link.textContent === '' && holdsOnlyText(link)) link.remove();
+    if (link.textContent?.trim() === '' && holdsOnlyText(link)) link.replaceWith(...link.childNodes);
   }
   if (!holdsOnlyText(pre)) return;
-  for (const br of pre.querySelectorAll('br')) br.replaceWith('\n');
   const code = pre.ownerDocument.createElement('code');
   while (pre.firstChild) code.append(pre.firstChild);
   pre.append(code);
@@ -218,6 +217,9 @@ export function extractAndConvert(html: string, url: string): ArticleData & { le
 
   const elementsToRemove = document.querySelectorAll('script, style, noscript, svg, nav, footer, iframe');
   elementsToRemove.forEach(el => el.remove());
+
+  // Readability は続く `br` を段落に替えるので、その前にコードの中の改行を字にする。
+  for (const br of document.querySelectorAll('pre br')) br.replaceWith('\n');
 
   const reader = new Readability(document);
   const article = reader.parse();
