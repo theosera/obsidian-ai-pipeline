@@ -74,6 +74,21 @@ export function escapeInlineMarkdown(value: string, maxLength?: number): string 
     .replace(/[<`]/g, toCharacterReference);
 }
 
+/** 見出しのフォルダの名で、そのまま書く字 (文字・数字・ふつうの句読点と空白) のほか全部と、端の空白。 */
+const NOT_FOLDER_CHARACTER = /[^\p{L}\p{M}\p{N}\p{P} +~]|[!"#%*:;?@[\\\]{}]|^ | $/gu;
+
+/** フォルダの名を、見出しに文字どおり置く。字は消さないので、`fromFolderHeading` で元の名に戻る。 */
+export function toFolderHeading(folder: string): string {
+  return folder.replace(NOT_FOLDER_CHARACTER, toCharacterReference);
+}
+
+/** `toFolderHeading` の逆。文字参照の無い見出しは、そのまま返す。 */
+export function fromFolderHeading(heading: string): string {
+  return heading.replace(/&#(\d{1,7});/g, (reference, digits: string) =>
+    Number(digits) <= 0x10ffff ? String.fromCodePoint(Number(digits)) : reference
+  );
+}
+
 /** `[字](リンク先)` の全体。 */
 const LINK = /(?<!\\)\[(?:\\.|[^\\[\]])*\]\((?:\\[()]|[^\\()])*\)/g;
 

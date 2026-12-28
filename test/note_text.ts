@@ -6,7 +6,7 @@ import { peekVaultRoot, setVaultRoot } from '../config';
 import { extractAndConvert } from '../extractor';
 import { generateReport } from '../pipeline/report';
 import { parseReportItems } from '../rescue-from-report';
-import { saveMarkdown } from '../storage';
+import { ensureSafePath, saveMarkdown } from '../storage';
 import type { ProcessingResult } from '../types';
 import {
   encodeLinkDestination,
@@ -536,6 +536,35 @@ export function run(): TestSuiteResult {
       assert.strictEqual(hasLeadingExpression(report), false, report);
       assert.strictEqual(report.includes('%%'), false, report);
       assert.deepStrictEqual(parseReportItems(report).map((i) => i.url), [PAGE_URL]);
+    });
+
+    /** フォルダの見出しの行の、名の部分。 */
+    const headingOf = (proposedPath: string): string => {
+      const report = generateReport([result({ classification: { proposedPath, isNewFolder: false, reasoning: 'r' } })]);
+      assert.deepStrictEqual(parseReportItems(report).map((i) => i.folder), [ensureSafePath(proposedPath)], report);
+      return report.split('\n').find((l) => l.startsWith('### '))?.slice(4, -1) ?? '';
+    };
+
+    runner.test('フォルダの見出しは、ふつうの名をそのまま書く', () => {
+      for (const name of ['Engineer/LLM/2026-Q4', '2026~/R&D (v1.2)/a_b', '【技術】メモ・覚え書き/C++, it\'s']) {
+        assert.strictEqual(headingOf(name), name);
+      }
+    });
+
+    runner.test('フォルダの見出しは、どの記号も失わずに読み戻せる', () => {
+      const ascii = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i));
+      for (const c of [...ascii, '\u3000', '\u00a0', '\u200b', '\u202e', '\u2028', '\u0085', '✨', '&#91;', '%%', '  ', '✨(新規提案)']) {
+        for (const name of [`A/x${c}y`, `A/${c}`, `${c}/A`, `A/${c}/${c}${c}/B`]) {
+          assert.match(headingOf(name), /^(?:[^\x00-\x1f!"#$%*:;<=>?@[\\\]^`{|}\x7f-\xa0\u2000-\u206f\u3000]|&#\d+;)+$/u, JSON.stringify(name));
+        }
+      }
+    });
+
+    runner.test('前の書き方の見出しと、範囲の外の番号も読める', () => {
+      const folderIn = (heading: string): string[] =>
+        parseReportItems(`### ${heading}\n- [1] [t](${PAGE_URL})`).map((i) => i.folder);
+      assert.deepStrictEqual(folderIn('A/B [old] ✨(新規提案)'), ['A/B [old]']);
+      assert.deepStrictEqual(folderIn('A/&#9999999;&#99999999999;'), ['A/&#9999999;&#99999999999;']);
     });
 
     runner.test('フォルダ整理の予定の行も、フォルダの名は文字どおり', () => {

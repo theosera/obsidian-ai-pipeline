@@ -1,7 +1,7 @@
 import { getVaultFolders } from '../storage';
 import { stripDateSuffix, type FolderPromotion } from '../router';
 import { ProcessingResult } from '../types';
-import { encodeLinkDestination, escapeInlineMarkdown, toSingleLine } from '../utils/note_text';
+import { encodeLinkDestination, escapeInlineMarkdown, toFolderHeading } from '../utils/note_text';
 
 /**
  * 分類結果の Markdown レポート生成。
@@ -129,9 +129,8 @@ export function generateReport(
 
   for (const [folder, items] of Object.entries(groups)) {
     const isNew = items[0].classification!.isNewFolder;
-    // rescue-from-report.ts が見出しからフォルダを読み戻すため、escape はせず 1 行にそろえる
-    const folderLine = toSingleLine(folder.replace(/[`<>]/g, '').replace(/%{2,}/g, ''), 500);
-    report += `### ${folderLine} ${isNew ? '✨(新規提案)' : ''}\n`;
+    // rescue-from-report.ts が fromFolderHeading で読み戻す
+    report += `### ${toFolderHeading(folder)} ${isNew ? '✨(新規提案)' : ''}\n`;
 
     // For new folders, add reasoning block at the top
     if (isNew) {

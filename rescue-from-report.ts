@@ -19,6 +19,7 @@ import { extractAndConvert } from './extractor.js';
 import { saveMarkdown, updateVaultTreeSnapshot, ensureSafePath } from './storage.js';
 import { loadConfig, applyConfigToEnv, isDryRun, setDryRun } from './config.js';
 import { getRoutedPath, loadFolderRules, stripDateSuffix } from './router.js';
+import { fromFolderHeading } from './utils/note_text.js';
 import type { ArticleData } from './types.js';
 
 interface RescueItem {
@@ -65,10 +66,11 @@ export function parseReportItems(content: string): RescueItem[] {
     const line = rawLine.trim();
     // フォルダ見出し: `### Engineer/LLM ✨(新規提案)` / `### Engineer/LLM`
     if (line.startsWith('### ')) {
-      currentFolder = line
+      const heading = line
         .replace(/^###\s+/, '')
         .replace(/✨\(新規提案\)/, '')
         .trim();
+      currentFolder = fromFolderHeading(heading);
       continue;
     }
 
