@@ -90,12 +90,14 @@ export function endsInBareUrl(text: string): boolean {
 /** リンク先に残す字: URL に使える記号・英数字と、日本語などの文字。ほかは百分率符号化する。 */
 const NOT_LINK_CHARACTER = /%(?![0-9a-f]{2})|[^\p{L}\p{M}\p{N}\-._~:/?#@!&'()*+,;=%]/giu;
 
+/** URL の頭の、IPv6 の番地。この角括弧だけは、符号化すると URL として読めなくなる。 */
+const IPV6_ORIGIN = /^https?:\/\/\[[\da-f:.]+\](?=[:/?#]|$)/i;
+
 /** リンク先を、途中で切れない 1 語にそろえる。 */
 export function normalizeLinkCharacters(url: string): string {
-  return url
-    .trim()
-    .replace(/\p{Cs}/gu, '')
-    .replace(NOT_LINK_CHARACTER, (c) => encodeURIComponent(c));
+  const text = url.trim().replace(/\p{Cs}/gu, '');
+  const origin = IPV6_ORIGIN.exec(text)?.[0] ?? '';
+  return origin + text.slice(origin.length).replace(NOT_LINK_CHARACTER, (c) => encodeURIComponent(c));
 }
 
 /** リンク先として Markdown に置けるように、区切りになる括弧も符号化する。 */

@@ -233,6 +233,35 @@ export function run(): TestSuiteResult {
       assert.strictEqual(convert(`<blockquote>${pre}</blockquote>`), '> ```\n> <b>x\n> \n>   *y* &lt; `z`\n> ```');
     });
 
+    runner.test('字だけの pre は、code の無い形でも 1 つの囲みになる', () => {
+      const lines = 'a_b\n\n    # x &lt; $5 | `y`\n\tz';
+      const block = '```\na_b\n\n    # x < $5 | `y`\n\tz\n```';
+      const forms = [
+        `<pre>${lines}</pre>`,
+        `<pre>${lines}\n</pre>`,
+        `<pre><!-- c -->${lines}</pre>`,
+        `<div class="highlight"><pre><span></span>${lines.replace('x', '<span class="n">x</span>')}\n</pre></div>`,
+        `<pre><span></span><code>${lines}</code></pre>`,
+        `<pre><code>${lines.replaceAll('\n', '\n</code><code>')}</code></pre>`,
+      ];
+      for (const form of forms) assert.strictEqual(convert(form), block, form);
+      assert.strictEqual(convert('<pre>x<br>    y &lt; z</pre>'), '```\nx\n    y < z\n```');
+      assert.strictEqual(convert(`<ul><li>a<pre>x\n\n    y</pre></li></ul>`), '*   a\n    \n    ```\n    x\n    \n        y\n    ```');
+    });
+
+    runner.test('続いた pre と入れ子の pre も、囲みは 1 つずつ', () => {
+      const block = (text: string): string => `\`\`\`\n${text}\n\`\`\``;
+      assert.strictEqual(convert('<pre>x\n\n    &lt;</pre><pre><span>y</span></pre>'), `${block('x\n\n    <')}\n\n${block('y')}`);
+      assert.strictEqual(convert('<pre>x<pre>y\n\n    &lt;</pre></pre>'), `x\n\n${block('y\n\n    <')}`);
+    });
+
+    runner.test('リンクや画像を含む pre は、リンクと画像を失わない', () => {
+      const link = '<a href="https://example.com/a">t</a>';
+      assert.strictEqual(convert(`<pre>see ${link}</pre>`), 'see [t](https://example.com/a)');
+      assert.strictEqual(convert('<pre>x <img src="https://example.com/a.png" alt="i"></pre>'), 'x ![i](https://example.com/a.png)');
+      assert.strictEqual(convert('<p>a</p><pre> \n </pre><p>b</p>').includes('```'), false);
+    });
+
     runner.test('隣り合うコードはつながらない', () => {
       assert.strictEqual(convert('<p>a <code>x</code><code>`y</code> b</p>'), 'a `x` `` `y `` b');
       assert.strictEqual(convert('<p>a <span><code>x</code></span><code>`y</code> b</p>'), 'a `x` `` `y `` b');
@@ -343,6 +372,19 @@ export function run(): TestSuiteResult {
       }
       assert.strictEqual(link('#a\ud800b'), '[t](#ab)`$x`');
       assert.strictEqual(link('https://example.com/日本/a_(b)?c=%20&amp;d=1#e'), '[t](https://example.com/%E6%97%A5%E6%9C%AC/a_\\(b\\)?c=%20&d=1#e)`$x`');
+    });
+
+    runner.test('IPv6 の番地の角括弧は、URL として読める形のまま', () => {
+      const link = (href: string): string => convert(`<p><a href="${href}">t</a></p>`);
+      for (const url of ['https://[2001:db8::1]/a', 'http://[::1]:8080/a?b=1', 'https://[::ffff:192.0.2.1]']) {
+        assert.strictEqual(link(url), `[t](${new URL(url).href})`);
+        assert.strictEqual(encodeLinkDestination(url), url);
+      }
+      // 番地でない角括弧は、今までどおり符号化する
+      assert.strictEqual(encodeLinkDestination('https://[2001:db8::1]/[a]'), 'https://[2001:db8::1]/%5Ba%5D');
+      for (const url of ['https://example.com/[::1]', 'https://[x]/a', 'https://[::1]a/', 'x[::1]']) {
+        assert.strictEqual(/[[\]]/.test(encodeLinkDestination(url)), false, url);
+      }
     });
 
     runner.test('バッククォートの多いコードでも変換できる', () => {

@@ -118,10 +118,29 @@ function normalizeList(list: HTMLElement): void {
   if (list.parentElement?.nodeName === 'LI') list.after(list.ownerDocument.createElement('span'));
 }
 
+/** 字に見た目を付けるだけの要素。コードの囲みの中では、中の字だけを残す。 */
+const TEXT_ELEMENTS: ReadonlySet<string> = new Set([
+  'ABBR', 'B', 'BR', 'CODE', 'DEL', 'EM', 'FONT', 'I', 'INS', 'KBD', 'MARK', 'S', 'SAMP', 'SMALL', 'SPAN', 'STRONG',
+  'SUB', 'SUP', 'TT', 'U', 'VAR', 'WBR',
+]);
+
+/**
+ * 字だけでできた `pre` を、どれも `code` が 1 つ入った形にそろえる。そろえないと、字下げした行が
+ * コードとして表示され、逃がした字がそのまま見える。リンクや画像を含む `pre` は、失わないように変えない。
+ */
+function wrapPreformattedText(pre: HTMLElement): void {
+  if (Array.from(pre.querySelectorAll('*')).some((el) => !TEXT_ELEMENTS.has(el.nodeName))) return;
+  for (const br of pre.querySelectorAll('br')) br.replaceWith('\n');
+  const code = pre.ownerDocument.createElement('code');
+  while (pre.firstChild) code.append(pre.firstChild);
+  pre.append(code);
+}
+
 /** 囲みを付ける前に、コードの囲みが途中で切れる形を本文の木から無くす。 */
 function normalizeCodeStructure(root: HTMLElement): void {
   const lists = new Set<HTMLElement>();
   for (const pre of root.querySelectorAll('pre')) {
+    wrapPreformattedText(pre);
     let el = pre.parentElement;
     while (el && el !== root) {
       const parent: HTMLElement | null = el.parentElement;
