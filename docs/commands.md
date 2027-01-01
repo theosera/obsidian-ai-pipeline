@@ -143,6 +143,8 @@ export GEMINI_API_KEY="AIza..."
 ### ヘッドレスブラウザ層の修復
 何らかの環境変化により `Executable doesn't exist` などのエラーが発生し、HTML取得用ブラウザ(Playwright)が起動できなくなった場合の修復コマンドです。（※本プロジェクトディレクトリ直下で実行）
 
+Playwright の版を上げた後 (依存更新を取り込んで `pnpm install` した後) にも、1 回実行してください。`pnpm install` はブラウザ本体を入れないため、新しい版に合うブラウザが無いと、次の記事取得が同じエラーで失敗します。
+
 ```bash
 pnpm exec playwright install chromium
 ```
