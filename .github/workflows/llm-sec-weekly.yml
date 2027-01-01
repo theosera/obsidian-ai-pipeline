@@ -69,6 +69,7 @@ jobs:
       # 鍵は読み取り専用の deploy key で、checkout の後に残さない。
       # 取れなくても、Vault 側の outbox の送信と取込は続け、最後の段で赤にする。
       - name: Checkout weekly report repo (private, read-only)
+        id: report_repo
         continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -110,13 +111,23 @@ jobs:
           git config user.email "llm-sec-weekly-bot@users.noreply.github.com"
 
       # 専用リポの outbox/ から、検査に通った原稿だけを Vault 側の outbox へ写す。
-      # 写した原稿は Vault に commit しない (次の run でまた同じ物を写す)。
+      # 原稿のファイルは Vault に commit しない (次の run でまた同じ物を写す)。本文の写しは
+      # 配送台帳に入り、台帳は次の段が commit して push する。
       # 1 本でも写せない物が在れば失敗にするが、写せた週の送信は続ける。
       - name: Copy weekly reports into the Vault outbox
         id: copy_reports
+        # checkout が途中で落ちた時の、欠けた原稿を写さない。この段が動かなければ最後に赤。
+        if: ${{ steps.report_repo.outcome == 'success' }}
         continue-on-error: true
         working-directory: pipeline
+        env:
+          REPORT_REPO_SET: ${{ secrets.LLM_SEC_REPORT_REPO != '' }}
         run: |
+          # 名が空だと、checkout は専用リポでなく本リポを取ってくる。
+          if [ "${REPORT_REPO_SET}" != "true" ]; then
+            echo "::error::LLM_SEC_REPORT_REPO が設定されていません。"
+            exit 1
+          fi
           pnpm tsx scripts/llm_sec_weekly_outbox.ts copy \
             --source="${GITHUB_WORKSPACE}/weekly-reports" --vault-root="${GITHUB_WORKSPACE}/vault"
 
@@ -483,7 +494,7 @@ jobs:
         run: |
           status=0
           if [ "${COPY_OUTCOME}" != "success" ]; then
-            echo "::error::専用リポから写せない原稿が在るか、写す段が動きませんでした (${COPY_OUTCOME})。写す段のログを見てください。"
+            echo "::error::専用リポを取得できないか、写せない原稿が在ります (${COPY_OUTCOME})。専用リポの checkout と写す段のログを見てください。"
             status=1
           fi
           if [ "${IS_LAST_RUN}" = "true" ]; then

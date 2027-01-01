@@ -4,7 +4,8 @@
  *
  * 専用リポの中身は untrusted。読むだけで、実行しない。ログには決まった理由と
  * 安全な字だけを出し、本文・宛先・例外の文は出さない。
- * 写した原稿は Vault の git に入れない (次の run でまた同じ物を写す)。
+ * 原稿のファイルは Vault に commit しない (次の run でまた同じ物を写す)。本文の写しは
+ * 配送台帳に入り、台帳は publisher が送信の前に commit して push する。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,13 +20,20 @@ import { PUBLISH_DB_REL, PUBLISH_OUTBOX_REL } from './llm_sec_weekly_publish';
 const REPORT_NAME_RE = /^(\d{4}-\d{2}-\d{2})\.md\.txt$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEK_DAYS = 7;
+/** これより古く、台帳に無い週は送らない (昔の週報をまとめて置いた時に、その数だけ送られるのを防ぐ)。 */
+const MAX_UNSENT_AGE_DAYS = 28;
+/** 実物は 30 KB 未満。大きい 1 本は、台帳の push や送信後の読み戻しを例外にし、ほかの週も止める。 */
+export const MAX_REPORT_BYTES = 256 * 1024;
+const MAX_PROBLEM_LINES = 20;
 
 export type CopyProblemReason =
   | 'source_outbox_unavailable'
   | 'unexpected_name'
   | 'not_a_regular_file'
+  | 'too_large'
   | 'invalid_report'
   | 'future_date'
+  | 'too_old_to_send'
   | 'differs_from_ledger'
   | 'differs_from_vault_outbox';
 
@@ -37,6 +45,7 @@ export type WeekProblem = 'no_report_this_week' | 'latest_not_sent' | 'latest_no
 interface LedgerRow {
   report_id: string;
   content_sha256: string;
+  file_path: string;
   status: DeliveryStatus;
   ingestion_status: IngestionStatus;
 }
@@ -57,12 +66,21 @@ function readLedger(vaultRoot: string): Map<string, LedgerRow> {
   if (!fs.existsSync(dbPath)) return new Map();
   const db = new Database(dbPath, { readonly: true, fileMustExist: true });
   try {
-    const rows = db.prepare('SELECT report_id, content_sha256, status, ingestion_status FROM delivery_reports').all() as LedgerRow[];
+    const rows = db.prepare('SELECT report_id, content_sha256, file_path, status, ingestion_status FROM delivery_reports').all() as LedgerRow[];
     return new Map(rows.map(row => [row.report_id, row]));
   } finally { db.close(); }
 }
 
 const ledgerKey = (date: string): string => `llm-security-weekly-${date}`;
+
+const daysBetween = (from: string, to: string): number => (Date.parse(to) - Date.parse(from)) / DAY_MS;
+
+/** publisher は、週・本文・道の組が台帳と 1 つでも食い違うと例外で止まる。 */
+function differsFromLedger(ledger: ReadonlyMap<string, LedgerRow>, reportId: string, hash: string, target: string): boolean {
+  const row = ledger.get(reportId);
+  if (row) return row.content_sha256 !== hash || row.file_path !== target;
+  return [...ledger.values()].some(other => other.content_sha256 === hash);
+}
 
 function isRealDirectory(dir: string): boolean {
   return fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() === true;
@@ -99,16 +117,18 @@ export function copyReports(sourceRoot: string, vaultRoot: string, now: Date = n
     const date = name.match(REPORT_NAME_RE)?.[1];
     if (!date) { problem('unexpected_name'); continue; }
     const file = path.join(source, name);
-    if (!fs.lstatSync(file).isFile()) { problem('not_a_regular_file'); continue; }
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile()) { problem('not_a_regular_file'); continue; }
+    if (stat.size > MAX_REPORT_BYTES) { problem('too_large'); continue; }
     // 先の日付は、台帳に固定されると本物の週とぶつかるので、形より先に外す。
     if (date > today) { problem('future_date'); continue; }
     const bytes = fs.readFileSync(file);
     if (!isValidReport(bytes, date, now)) { problem('invalid_report'); continue; }
 
     const hash = documentSha256(bytes);
-    const recorded = ledger.get(ledgerKey(date));
-    if (recorded && recorded.content_sha256 !== hash) { problem('differs_from_ledger'); continue; }
     const target = path.join(outbox, name);
+    if (differsFromLedger(ledger, ledgerKey(date), hash, target)) { problem('differs_from_ledger'); continue; }
+    if (!ledger.has(ledgerKey(date)) && daysBetween(date, today) > MAX_UNSENT_AGE_DAYS) { problem('too_old_to_send'); continue; }
     if (fs.lstatSync(target, { throwIfNoEntry: false })) {
       if (documentSha256(fs.readFileSync(target)) !== hash) { problem('differs_from_vault_outbox'); continue; }
       result.unchanged.push(name);
@@ -132,7 +152,7 @@ export function checkWeek(vaultRoot: string, now: Date = new Date()): WeekProble
     .filter(date => date <= today)
     .sort()
     .at(-1);
-  if (!latest || Date.parse(today) - Date.parse(latest) >= WEEK_DAYS * DAY_MS) return 'no_report_this_week';
+  if (!latest || daysBetween(latest, today) >= WEEK_DAYS) return 'no_report_this_week';
   const row = readLedger(root).get(ledgerKey(latest));
   if (row?.status !== 'sent') return 'latest_not_sent';
   if (row.ingestion_status !== 'ingested') return 'latest_not_ingested';
@@ -167,7 +187,10 @@ export function main(argv: readonly string[] = process.argv.slice(2), now: Date 
   }
   const { copied, unchanged, problems } = copyReports(args.source, args.vaultRoot, now);
   console.log(`Weekly reports copied: ${copied.length}, already present: ${unchanged.length}, not copied: ${problems.length}`);
-  for (const { name, reason } of problems) console.log(`::error::weekly report not copied: ${printableName(name)} (${reason})`);
+  for (const { name, reason } of problems.slice(0, MAX_PROBLEM_LINES)) {
+    console.log(`::error::weekly report not copied: ${printableName(name)} (${reason})`);
+  }
+  if (problems.length > MAX_PROBLEM_LINES) console.log(`::error::weekly reports not copied: ${problems.length - MAX_PROBLEM_LINES} more`);
   return problems.length > 0 ? 1 : 0;
 }
 
