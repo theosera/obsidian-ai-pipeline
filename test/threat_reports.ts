@@ -141,6 +141,37 @@ const NOISE_ROW_BODY = `
 
 const NOISE_ROW_REPORT = SAMPLE_FRONTMATTER + '\n' + NOISE_ROW_BODY;
 
+// 項目が 10 件を超え、サブセクションの行頭が `-` の週 (架空の 14 件)。
+// どちらか片方でも読めないと、詳細が空になるか ⑪ 以降が ⑩ の本文に混ざる。
+const CIRCLED_NUMBERS = [...'①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭'];
+
+const MANY_ITEMS_REPORT = [
+  SAMPLE_FRONTMATTER,
+  '',
+  '## 1. ニュース・脆弱性リスト',
+  '',
+  '| 事案/脆弱性名 | 攻撃カテゴリ | 影響対象 | RiskScore | Impact / Exploitability | ステータス |',
+  '|---|---|---|---:|---:|---|',
+  ...CIRCLED_NUMBERS.map((_, i) => `| Sample Item ${i + 1} | カテゴリ | 対象 | 5.0 | 5 / 5 | 未確認 |`),
+  '',
+  '## 2. 個別詳細',
+  '',
+  ...CIRCLED_NUMBERS.flatMap((mark, i) => [
+    `${mark} Sample Item ${i + 1}`,
+    '',
+    '- 技術的要諦',
+    `    技術の説明 <${i + 1}>`,
+    '',
+    '- ビジネスへの影響',
+    `    - 影響の説明 <${i + 1}>`,
+    '',
+    '- 回避策',
+    `    - 対策の説明 <${i + 1}>`,
+    '',
+  ]),
+  '## 3. リスクスコア計算の定義',
+].join('\n');
+
 export async function run(): Promise<TestSuiteResult> {
   const runner = new TestRunner();
   runner.section('threat-reports/parser: frontmatter');
@@ -255,6 +286,19 @@ export async function run(): Promise<TestSuiteResult> {
     assert.ok(v.technical_summary?.includes('低権限エージェント'));
     assert.ok(v.business_impact?.includes('内部システム不正操作'));
     assert.ok(v.mitigations?.includes('Cross-Agent ACL'));
+  });
+
+  runner.test('parseReport: 行頭が `-` で 10 件を超える詳細を、項目ごとに分けて抽出', () => {
+    const parsed = parseReport(MANY_ITEMS_REPORT);
+    assert.deepStrictEqual(
+      parsed.vulnerabilities.map(v => [v.name, v.technical_summary, v.business_impact, v.mitigations]),
+      CIRCLED_NUMBERS.map((_, i) => [
+        `Sample Item ${i + 1}`,
+        `技術の説明 <${i + 1}>`,
+        `- 影響の説明 <${i + 1}>`,
+        `- 対策の説明 <${i + 1}>`,
+      ])
+    );
   });
 
   runner.test('parseReport: 比較表が 0 行なら ContractError (format drift 防御)', () => {

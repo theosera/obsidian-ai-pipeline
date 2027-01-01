@@ -525,13 +525,15 @@ function parseComparisonTable(body: string): Map<string, ParsedVulnerability> {
 }
 
 /**
- * Section 2 の `①②③④⑤⑥⑦⑧⑨⑩` 見出しブロックを抽出。
+ * Section 2 の `①`〜`⑳` 見出しブロックを抽出。
  * 各ブロックは name → { technical, business, mitigations } を返す。
  *
- * 見出し記号は丸数字 (U+2460-U+2469: ①-⑩) を期待する。それ以外の数字
+ * 見出し記号は丸数字 (U+2460-U+2473: ①-⑳) を期待する。それ以外の数字
  * 装飾 (e.g. "1.", "(1)") は ChatGPT 出力の慣行から外れるので未対応。
+ * 範囲外の見出しは、直前の項目の本文として読まれてしまう。
+ * サブセクションの行頭は `*` と `-` のどちらも受ける (週によって変わる)。
  */
-const BLOCK_HEADER_RE = /^[①②③④⑤⑥⑦⑧⑨⑩]\s*(.+)$/;
+const BLOCK_HEADER_RE = /^[①-⑳]\s*(.+)$/;
 
 function parseDetailBlocks(body: string): Map<string, { technical: string | null; business: string | null; mitigations: string | null }> {
   const map = new Map<string, { technical: string | null; business: string | null; mitigations: string | null }>();
@@ -577,9 +579,9 @@ function parseDetailBlocks(body: string): Map<string, { technical: string | null
 
     const trimmed = line.trim();
     // セクション切り替え検出
-    if (/^\*\s*技術的要諦/.test(trimmed)) { flushBuffer(); currentSection = 'technical'; continue; }
-    if (/^\*\s*ビジネスへの影響/.test(trimmed)) { flushBuffer(); currentSection = 'business'; continue; }
-    if (/^\*\s*回避策/.test(trimmed)) { flushBuffer(); currentSection = 'mitigations'; continue; }
+    if (/^[*-]\s*技術的要諦/.test(trimmed)) { flushBuffer(); currentSection = 'technical'; continue; }
+    if (/^[*-]\s*ビジネスへの影響/.test(trimmed)) { flushBuffer(); currentSection = 'business'; continue; }
+    if (/^[*-]\s*回避策/.test(trimmed)) { flushBuffer(); currentSection = 'mitigations'; continue; }
     // Section 3 (リスクスコア計算の定義) や別の H1 で block 終端
     if (/^#{1,3}\s/.test(line) || /^3[\.\s]/.test(trimmed) || /^⸻/.test(trimmed)) {
       flushBlock();
