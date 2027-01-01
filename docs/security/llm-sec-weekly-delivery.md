@@ -127,6 +127,31 @@ pnpm exec tsx scripts/llm_sec_weekly_publish.ts --vault-root=/absolute/vault --a
 | Actions secret | `GMAIL_DELIVERY_ACCOUNT` | 一致確認する self-send アカウント |
 | Actions variable | `LLM_SEC_DELIVERY_ENABLED` | 文字列 `true` で発行を有効化 |
 
+### 週次レポート専用リポからの受け取り
+
+生成側に private Vault repo を見せないため、週報は専用の private repo に置く。
+専用リポに置くのは週報だけで、Secret は置かず、Actions は切る。
+workflow は読み取り専用の鍵で専用リポを checkout し、`outbox/` の原稿を
+`scripts/llm_sec_weekly_outbox.ts copy` で Vault 側の outbox へ写してから、既存の publisher を動かす。
+写した原稿は Vault に commit しない。中身は未信頼の本文として読むだけで、実行しない。
+
+| 種別 | 名前 | 用途 |
+|---|---|---|
+| Environment | `llm-sec-weekly` | `main` の run だけに secret を渡す。必須の承認者は付けない |
+| Environment secret | `LLM_SEC_REPORT_REPO` | 専用リポ (`owner/name`) |
+| Environment secret | `LLM_SEC_REPORT_DEPLOY_KEY` | 専用リポの読み取り専用 deploy key |
+
+| 専用リポの `outbox/` に在る物 | 動作 |
+|---|---|
+| `YYYY-MM-DD.md.txt` の形で検査に通る原稿 | 写す。台帳で `sent` の週も写すが、二重には送らない |
+| 同じ中身の原稿が Vault 側に在る | 何もしない |
+| Vault 側の原稿か、台帳の SHA-256 と中身が違う | 写さず、最後に失敗にする |
+| 名前や形式が違う物・通常のファイルでない物・日本時間の今日より先の日付 | 写さず、最後に失敗にする |
+
+写せない原稿が在っても、専用リポを取得できなくても、写せた週と Vault 側に在る週の
+送信と取り込みは続け、最後の段で job を失敗にする。月曜 3 回目の定時の run では、さらに
+最新の原稿が 7 日以上前、または `sent` かつ `ingested` でなければ失敗にする。
+
 認証情報は outbox・配送台帳・Vault Git に保存しない。受信ステップは従来どおり
 受信用 `GMAIL_*` のみを使う。`dry_run` で起動した受信検証では publisher を実行しない。
 
