@@ -33,6 +33,8 @@ export const MAX_LINES = 1000;
 export const MAX_LINE_CHARS = 2000;
 export const MAX_BLANK_RUN = 100;
 const LONG_BLANK_RE = new RegExp(`\\s{${MAX_BLANK_RUN + 1}}`);
+/** gate の検査 (Python の splitlines) と同じ行の区切り。LF だけで数えると、検査の側で行が増える。 */
+const LINE_END_RE = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/;
 const MAX_PROBLEM_LINES = 20;
 
 export type CopyProblemReason =
@@ -110,8 +112,8 @@ function prepareVaultOutbox(vaultRoot: string): string {
 function reportProblem(bytes: Buffer, date: string, now: Date): CopyProblemReason | null {
   try {
     const text = decodeDocument(bytes);
-    const lines = text.split('\n');
-    if (lines.length > MAX_LINES || lines.some(line => line.length > MAX_LINE_CHARS) || LONG_BLANK_RE.test(text)) return 'unusual_shape';
+    if (text.split(LINE_END_RE).length > MAX_LINES || text.split('\n').some(line => line.length > MAX_LINE_CHARS) ||
+      LONG_BLANK_RE.test(text)) return 'unusual_shape';
     const sameDate = extractPeriodEnd(text) === date && parseReport(text).frontmatter.period_end === date;
     return sameDate && !isPeriodEndTooFarInFuture(date, now) ? null : 'invalid_report';
   } catch { return 'invalid_report'; }

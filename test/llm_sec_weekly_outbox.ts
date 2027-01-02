@@ -203,6 +203,10 @@ export async function run(): Promise<TestSuiteResult> {
       [`x${' '.repeat(MAX_BLANK_RUN)}x`, []], [`x${' '.repeat(MAX_BLANK_RUN + 1)}x`, ['unusual_shape']],
       [`x${'\n'.repeat(MAX_BLANK_RUN + 1)}x`, ['unusual_shape']],
       ['x\n'.repeat(spare), []], ['x\n'.repeat(spare + 1), ['unusual_shape']],
+      // LF で数えると 3 行でも、gate の検査では 1,000 行を超える。
+      ...['\r', '\v', '\f', '\x1c', '\x1d', '\x1e', '\x85', '\u2028', '\u2029']
+        .map(end => [`${`x${end}`.repeat(400)}\n`.repeat(3), ['unusual_shape']] as const),
+      ['x\r\n'.repeat(spare), []],
     ] as const) {
       fs.rmSync(path.join(f.vaultOutbox, `${THIS_WEEK}.md.txt`), { force: true });
       put(f.sourceOutbox, THIS_WEEK, report(THIS_WEEK, note));
