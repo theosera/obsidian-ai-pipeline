@@ -10,7 +10,7 @@ import { TestRunner, type TestSuiteResult } from './helpers';
 import { DeliveryStore, type DeliveryRecord } from '../threat-reports/delivery_store';
 import type { DeliveryEnvelope, DeliveryTransport, SentMessage } from '../threat-reports/delivery';
 import { PUBLISH_DB_REL, PUBLISH_OUTBOX_REL, publishOutbox } from '../scripts/llm_sec_weekly_publish';
-import { MAX_REPORT_BYTES, checkWeek, copyReports, jstDate, main } from '../scripts/llm_sec_weekly_outbox';
+import { MAX_BLANK_RUN, MAX_LINE_CHARS, MAX_REPORT_BYTES, checkWeek, copyReports, jstDate, main } from '../scripts/llm_sec_weekly_outbox';
 import { documentSha256 } from '../utils/document_integrity';
 
 const ACCOUNT = 'weekly@example.test';
@@ -186,13 +186,39 @@ export async function run(): Promise<TestSuiteResult> {
   }));
 
   await t.testAsync('a report over the size limit is refused while a report at the limit is sent', () => fixture(async f => {
-    const sized = (date: string, bytes: number): string => report(date, 'x'.repeat(bytes - Buffer.byteLength(report(date))));
+    const sized = (date: string, bytes: number): string =>
+      report(date, 'x'.repeat(99).concat('\n').repeat(bytes / 100).slice(0, bytes - Buffer.byteLength(report(date))));
     put(f.sourceOutbox, THIS_WEEK, sized(THIS_WEEK, MAX_REPORT_BYTES));
     put(f.sourceOutbox, PREVIOUS, sized(PREVIOUS, MAX_REPORT_BYTES + 1));
     const result = copyReports(f.source, f.vault, THIRD_RUN);
     assert.deepEqual(result.problems, [{ name: `${PREVIOUS}.md.txt`, reason: 'too_large' }]);
     await f.publish();
     assert.deepEqual(f.transport.sentDates, [THIS_WEEK]);
+  }));
+
+  await t.testAsync('a line or a run of blanks over the limit is refused, and one at the limit is copied', () => fixture(f => {
+    for (const [note, expected] of [
+      ['x'.repeat(MAX_LINE_CHARS), []], ['x'.repeat(MAX_LINE_CHARS + 1), ['unusual_shape']],
+      [`x${' '.repeat(MAX_BLANK_RUN)}x`, []], [`x${' '.repeat(MAX_BLANK_RUN + 1)}x`, ['unusual_shape']],
+      [`x${'\n'.repeat(MAX_BLANK_RUN + 1)}x`, ['unusual_shape']],
+    ] as const) {
+      fs.rmSync(path.join(f.vaultOutbox, `${THIS_WEEK}.md.txt`), { force: true });
+      put(f.sourceOutbox, THIS_WEEK, report(THIS_WEEK, note));
+      assert.deepEqual(reasons(f), expected);
+    }
+  }));
+
+  await t.testAsync('two different period_end lines are refused in either order', () => fixture(f => {
+    const line = (date: string): string => `period_end: ${date}`;
+    for (const pair of [[THIS_WEEK, '2026-10-26'], ['2026-10-26', THIS_WEEK]]) {
+      put(f.sourceOutbox, THIS_WEEK, report(THIS_WEEK).replace(line(THIS_WEEK), pair.map(line).join('\n')));
+      assert.deepEqual(reasons(f), ['invalid_report']);
+    }
+  }));
+
+  await t.testAsync('the body of a week that is too old to send is not read', () => fixture(f => {
+    put(f.sourceOutbox, '2026-09-20', 'not a report');
+    assert.deepEqual(reasons(f), ['too_old_to_send']);
   }));
 
   await t.testAsync('an unsent week is copied up to 28 days back, and a sent week at any age', () => fixture(async f => {
@@ -213,7 +239,7 @@ export async function run(): Promise<TestSuiteResult> {
     put(f.sourceOutbox, THIS_WEEK);
     put(f.sourceOutbox, '2026-10-05', report(PREVIOUS));            // 名前と本文の日付が違う
     put(f.sourceOutbox, '2026-09-28', 'not a report');
-    put(f.sourceOutbox, '2026-02-30', report('2026-02-30'));        // 実在しない日付
+    put(f.sourceOutbox, '2026-09-31', report('2026-09-31'));        // 実在しない日付
     fs.writeFileSync(path.join(f.sourceOutbox, '2026-09-21.md.txt'), Buffer.from([0xff, 0xfe]));
     fs.writeFileSync(path.join(f.sourceOutbox, 'notes.txt'), 'x');
     fs.mkdirSync(path.join(f.sourceOutbox, '2026-09-14.md.txt'));
@@ -225,7 +251,7 @@ export async function run(): Promise<TestSuiteResult> {
     assert.deepEqual(result.copied, [`${THIS_WEEK}.md.txt`]);
     assert.deepEqual(Object.fromEntries(result.problems.map(p => [p.name, p.reason])), {
       '2026-10-05.md.txt': 'invalid_report', '2026-09-28.md.txt': 'invalid_report',
-      '2026-02-30.md.txt': 'invalid_report', '2026-09-21.md.txt': 'invalid_report',
+      '2026-09-31.md.txt': 'invalid_report', '2026-09-21.md.txt': 'invalid_report',
       'notes.txt': 'unexpected_name',
       '2026-09-14.md.txt': 'not_a_regular_file', '2026-09-07.md.txt': 'not_a_regular_file',
     });
@@ -332,6 +358,7 @@ export async function run(): Promise<TestSuiteResult> {
     assert.ok(last.includes(`github.event.schedule == '${schedules.at(-1)}'`));
     for (const name of ['Checkout weekly report repo (private, read-only)', 'Copy weekly reports into the Vault outbox']) {
       assert.ok(step(name).includes('continue-on-error: true'), name);
+      assert.ok(step(name).includes('timeout-minutes: 2\n'), name);
     }
     assert.ok(step('Checkout weekly report repo (private, read-only)').includes('persist-credentials: false'));
     // checkout が落ちた run は写す段が動かず、その結果 (skipped) が最後の段で赤になる。

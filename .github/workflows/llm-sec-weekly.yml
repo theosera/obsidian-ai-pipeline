@@ -71,6 +71,7 @@ jobs:
       - name: Checkout weekly report repo (private, read-only)
         id: report_repo
         continue-on-error: true
+        timeout-minutes: 2
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: ${{ secrets.LLM_SEC_REPORT_REPO }}
@@ -119,6 +120,8 @@ jobs:
         # checkout が途中で落ちた時の、欠けた原稿を写さない。この段が動かなければ最後に赤。
         if: ${{ steps.report_repo.outcome == 'success' }}
         continue-on-error: true
+        # 専用リポの中身のせいで長引いても、後の送信と取込の時間を残す。
+        timeout-minutes: 2
         working-directory: pipeline
         env:
           REPORT_REPO_SET: ${{ secrets.LLM_SEC_REPORT_REPO != '' }}

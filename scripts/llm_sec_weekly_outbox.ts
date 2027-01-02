@@ -15,6 +15,7 @@ import { decodeDocument, documentSha256 } from '../utils/document_integrity';
 import { parseReport } from '../threat-reports/parser';
 import { isPeriodEndTooFarInFuture } from '../threat-reports/period_policy';
 import type { DeliveryStatus, IngestionStatus } from '../threat-reports/delivery_store';
+import { extractPeriodEnd } from './llm_sec_weekly_fetcher';
 import { PUBLISH_DB_REL, PUBLISH_OUTBOX_REL } from './llm_sec_weekly_publish';
 
 const REPORT_NAME_RE = /^(\d{4}-\d{2}-\d{2})\.md\.txt$/;
@@ -24,6 +25,13 @@ const WEEK_DAYS = 7;
 const MAX_UNSENT_AGE_DAYS = 28;
 /** 実物は 30 KB 未満。大きい 1 本は、台帳の push や送信後の読み戻しを例外にし、ほかの週も止める。 */
 export const MAX_REPORT_BYTES = 256 * 1024;
+/**
+ * 実物 (2026-12 の 4 本) は、最長の行が 304 字、空白の続きが 3 字。後の段 (parser・受信側・gate) の正規表現には、
+ * 長い行や長い空白で時間が急に延びる物が在るので、本文を読む前にここで外す。
+ */
+export const MAX_LINE_CHARS = 2000;
+export const MAX_BLANK_RUN = 100;
+const LONG_BLANK_RE = new RegExp(`\\s{${MAX_BLANK_RUN + 1}}`);
 const MAX_PROBLEM_LINES = 20;
 
 export type CopyProblemReason =
@@ -31,6 +39,7 @@ export type CopyProblemReason =
   | 'unexpected_name'
   | 'not_a_regular_file'
   | 'too_large'
+  | 'unusual_shape'
   | 'invalid_report'
   | 'future_date'
   | 'too_old_to_send'
@@ -93,11 +102,17 @@ function prepareVaultOutbox(vaultRoot: string): string {
   return outbox;
 }
 
-/** publisher が例外で止まる条件は、ここで先に外す (1 本の不備でほかの週を止めない)。 */
-function isValidReport(bytes: Buffer, date: string, now: Date): boolean {
+/**
+ * publisher が例外で止まる条件は、ここで先に外す (1 本の不備でほかの週を止めない)。
+ * period_end が 2 行在ると、parser は最後の値、受信側は最初の値を採る。両方が名前と同じ物だけを通す。
+ */
+function reportProblem(bytes: Buffer, date: string, now: Date): CopyProblemReason | null {
   try {
-    return parseReport(decodeDocument(bytes)).frontmatter.period_end === date && !isPeriodEndTooFarInFuture(date, now);
-  } catch { return false; }
+    const text = decodeDocument(bytes);
+    if (LONG_BLANK_RE.test(text) || text.split('\n').some(line => line.length > MAX_LINE_CHARS)) return 'unusual_shape';
+    const sameDate = extractPeriodEnd(text) === date && parseReport(text).frontmatter.period_end === date;
+    return sameDate && !isPeriodEndTooFarInFuture(date, now) ? null : 'invalid_report';
+  } catch { return 'invalid_report'; }
 }
 
 export function copyReports(sourceRoot: string, vaultRoot: string, now: Date = new Date()): CopyResult {
@@ -123,12 +138,13 @@ export function copyReports(sourceRoot: string, vaultRoot: string, now: Date = n
     // 先の日付は、台帳に固定されると本物の週とぶつかるので、形より先に外す。
     if (date > today) { problem('future_date'); continue; }
     const bytes = fs.readFileSync(file);
-    if (!isValidReport(bytes, date, now)) { problem('invalid_report'); continue; }
-
     const hash = documentSha256(bytes);
     const target = path.join(outbox, name);
     if (differsFromLedger(ledger, ledgerKey(date), hash, target)) { problem('differs_from_ledger'); continue; }
     if (!ledger.has(ledgerKey(date)) && daysBetween(date, today) > MAX_UNSENT_AGE_DAYS) { problem('too_old_to_send'); continue; }
+    // 本文を読むのは、台帳と古さで外した後。読む数は、台帳の週と直近 28 日の分までになる。
+    const invalid = reportProblem(bytes, date, now);
+    if (invalid) { problem(invalid); continue; }
     if (fs.lstatSync(target, { throwIfNoEntry: false })) {
       if (documentSha256(fs.readFileSync(target)) !== hash) { problem('differs_from_vault_outbox'); continue; }
       result.unchanged.push(name);
