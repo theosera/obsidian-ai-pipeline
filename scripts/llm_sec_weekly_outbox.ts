@@ -26,9 +26,10 @@ const MAX_UNSENT_AGE_DAYS = 28;
 /** 実物は 30 KB 未満。大きい 1 本は、台帳の push や送信後の読み戻しを例外にし、ほかの週も止める。 */
 export const MAX_REPORT_BYTES = 256 * 1024;
 /**
- * 実物 (2026-12 の 4 本) は、最長の行が 304 字、空白の続きが 3 字。後の段 (parser・受信側・gate) の正規表現には、
- * 長い行や長い空白で時間が急に延びる物が在るので、本文を読む前にここで外す。
+ * 実物 (2026-12 の 4 本) は、322 行まで、最長の行が 304 字、空白の続きが 3 字。
+ * 後の段 (parser・受信側・gate) で読むのに時間がかかりすぎる形を、本文を読む前にここで外す。
  */
+export const MAX_LINES = 1000;
 export const MAX_LINE_CHARS = 2000;
 export const MAX_BLANK_RUN = 100;
 const LONG_BLANK_RE = new RegExp(`\\s{${MAX_BLANK_RUN + 1}}`);
@@ -109,7 +110,8 @@ function prepareVaultOutbox(vaultRoot: string): string {
 function reportProblem(bytes: Buffer, date: string, now: Date): CopyProblemReason | null {
   try {
     const text = decodeDocument(bytes);
-    if (LONG_BLANK_RE.test(text) || text.split('\n').some(line => line.length > MAX_LINE_CHARS)) return 'unusual_shape';
+    const lines = text.split('\n');
+    if (lines.length > MAX_LINES || lines.some(line => line.length > MAX_LINE_CHARS) || LONG_BLANK_RE.test(text)) return 'unusual_shape';
     const sameDate = extractPeriodEnd(text) === date && parseReport(text).frontmatter.period_end === date;
     return sameDate && !isPeriodEndTooFarInFuture(date, now) ? null : 'invalid_report';
   } catch { return 'invalid_report'; }

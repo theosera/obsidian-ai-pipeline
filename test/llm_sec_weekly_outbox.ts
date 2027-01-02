@@ -10,7 +10,7 @@ import { TestRunner, type TestSuiteResult } from './helpers';
 import { DeliveryStore, type DeliveryRecord } from '../threat-reports/delivery_store';
 import type { DeliveryEnvelope, DeliveryTransport, SentMessage } from '../threat-reports/delivery';
 import { PUBLISH_DB_REL, PUBLISH_OUTBOX_REL, publishOutbox } from '../scripts/llm_sec_weekly_publish';
-import { MAX_BLANK_RUN, MAX_LINE_CHARS, MAX_REPORT_BYTES, checkWeek, copyReports, jstDate, main } from '../scripts/llm_sec_weekly_outbox';
+import { MAX_BLANK_RUN, MAX_LINE_CHARS, MAX_LINES, MAX_REPORT_BYTES, checkWeek, copyReports, jstDate, main } from '../scripts/llm_sec_weekly_outbox';
 import { documentSha256 } from '../utils/document_integrity';
 
 const ACCOUNT = 'weekly@example.test';
@@ -187,7 +187,7 @@ export async function run(): Promise<TestSuiteResult> {
 
   await t.testAsync('a report over the size limit is refused while a report at the limit is sent', () => fixture(async f => {
     const sized = (date: string, bytes: number): string =>
-      report(date, 'x'.repeat(99).concat('\n').repeat(bytes / 100).slice(0, bytes - Buffer.byteLength(report(date))));
+      report(date, 'x'.repeat(999).concat('\n').repeat(bytes / 1000).slice(0, bytes - Buffer.byteLength(report(date))));
     put(f.sourceOutbox, THIS_WEEK, sized(THIS_WEEK, MAX_REPORT_BYTES));
     put(f.sourceOutbox, PREVIOUS, sized(PREVIOUS, MAX_REPORT_BYTES + 1));
     const result = copyReports(f.source, f.vault, THIRD_RUN);
@@ -196,11 +196,13 @@ export async function run(): Promise<TestSuiteResult> {
     assert.deepEqual(f.transport.sentDates, [THIS_WEEK]);
   }));
 
-  await t.testAsync('a line or a run of blanks over the limit is refused, and one at the limit is copied', () => fixture(f => {
+  await t.testAsync('a line, a run of blanks or a number of lines over the limit is refused, and one at the limit is copied', () => fixture(f => {
+    const spare = MAX_LINES - report(THIS_WEEK).split('\n').length;
     for (const [note, expected] of [
       ['x'.repeat(MAX_LINE_CHARS), []], ['x'.repeat(MAX_LINE_CHARS + 1), ['unusual_shape']],
       [`x${' '.repeat(MAX_BLANK_RUN)}x`, []], [`x${' '.repeat(MAX_BLANK_RUN + 1)}x`, ['unusual_shape']],
       [`x${'\n'.repeat(MAX_BLANK_RUN + 1)}x`, ['unusual_shape']],
+      ['x\n'.repeat(spare), []], ['x\n'.repeat(spare + 1), ['unusual_shape']],
     ] as const) {
       fs.rmSync(path.join(f.vaultOutbox, `${THIS_WEEK}.md.txt`), { force: true });
       put(f.sourceOutbox, THIS_WEEK, report(THIS_WEEK, note));
