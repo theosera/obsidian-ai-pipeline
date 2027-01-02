@@ -25,7 +25,6 @@ const TARGET_FOLDERS = [
   path.join(VAULT_ROOT, 'Engineer/AGENT_assistant_VibeCoding'),
   path.join(VAULT_ROOT, 'Engineer/_AIエージェント要件定義'),
   path.join(VAULT_ROOT, 'Engineer/Agent_Skills'),
-  path.join(VAULT_ROOT, 'Engineer/_MCP'),
   path.join(VAULT_ROOT, 'Engineer/AGENT_Development_Kit/A2A')
 ];
 
