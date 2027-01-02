@@ -24,6 +24,7 @@ import { run as runLlmSecWeeklyDelivery } from './test/llm_sec_weekly_delivery';
 import { run as runLlmSecWeeklyDeliveryEdges } from './test/llm_sec_weekly_delivery_edges';
 import { run as runLlmSecWeeklyDeliveryAuth } from './test/llm_sec_weekly_delivery_auth';
 import { run as runLlmSecWeeklyPublish } from './test/llm_sec_weekly_publish';
+import { run as runLlmSecWeeklyOutbox } from './test/llm_sec_weekly_outbox';
 import { run as runToolUse } from './test/tool_use';
 import { run as runAnthropicText } from './test/anthropic_text';
 import { run as runOpenAIParams } from './test/openai_params';
@@ -55,6 +56,7 @@ const suites: Suite[] = [
   { name: 'LlmSecWeeklyDeliveryEdges', run: runLlmSecWeeklyDeliveryEdges },
   { name: 'LlmSecWeeklyDeliveryAuth', run: runLlmSecWeeklyDeliveryAuth },
   { name: 'LlmSecWeeklyPublish', run: runLlmSecWeeklyPublish },
+  { name: 'LlmSecWeeklyOutbox', run: runLlmSecWeeklyOutbox },
   { name: 'ToolUse', run: runToolUse },
   { name: 'AnthropicText', run: runAnthropicText },
   { name: 'OpenAIParams', run: runOpenAIParams },

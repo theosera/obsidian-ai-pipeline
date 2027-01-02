@@ -47,6 +47,9 @@ jobs:
     name: Fetch & ingest weekly threat report
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # main の run だけがこの environment の secret を読める (設定は GitHub の画面側)。
+    # 定時の run を止めないため、必須の承認者は付けない。
+    environment: llm-sec-weekly
     steps:
       - name: Checkout pipeline repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -61,6 +64,21 @@ jobs:
           path: vault
           # default branch を chekout (vault 側で main 以外を使うなら secret 化)
           fetch-depth: 1
+
+      # 週次レポートだけを置く専用リポ。中身は untrusted で、読むだけ (実行しない)。
+      # 鍵は読み取り専用の deploy key で、checkout の後に残さない。
+      # 取れなくても、Vault 側の outbox の送信と取込は続け、最後の段で赤にする。
+      - name: Checkout weekly report repo (private, read-only)
+        id: report_repo
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ secrets.LLM_SEC_REPORT_REPO }}
+          ssh-key: ${{ secrets.LLM_SEC_REPORT_DEPLOY_KEY }}
+          path: weekly-reports
+          fetch-depth: 1
+          persist-credentials: false
 
       - name: Setup pnpm
         # Third-party action — SHA pin (CI workflow と同 SHA で揃える)。
@@ -92,6 +110,29 @@ jobs:
         run: |
           git config user.name "llm-sec-weekly-bot"
           git config user.email "llm-sec-weekly-bot@users.noreply.github.com"
+
+      # 専用リポの outbox/ から、検査に通った原稿だけを Vault 側の outbox へ写す。
+      # 原稿のファイルは Vault に commit しない (次の run でまた同じ物を写す)。本文の写しは
+      # 配送台帳に入り、台帳は次の段が commit して push する。
+      # 1 本でも写せない物が在れば失敗にするが、写せた週の送信は続ける。
+      - name: Copy weekly reports into the Vault outbox
+        id: copy_reports
+        # checkout が途中で落ちた時の、欠けた原稿を写さない。この段が動かなければ最後に赤。
+        if: ${{ steps.report_repo.outcome == 'success' }}
+        continue-on-error: true
+        # 専用リポの中身のせいで長引いても、後の送信と取込の時間を残す。
+        timeout-minutes: 2
+        working-directory: pipeline
+        env:
+          REPORT_REPO_SET: ${{ secrets.LLM_SEC_REPORT_REPO != '' }}
+        run: |
+          # 名が空だと、checkout は専用リポでなく本リポを取ってくる。
+          if [ "${REPORT_REPO_SET}" != "true" ]; then
+            echo "::error::LLM_SEC_REPORT_REPO が設定されていません。"
+            exit 1
+          fi
+          pnpm tsx scripts/llm_sec_weekly_outbox.ts copy \
+            --source="${GITHUB_WORKSPACE}/weekly-reports" --vault-root="${GITHUB_WORKSPACE}/vault"
 
       # The publisher commits only its delivery ledger. Run before migration or
       # intake stages other Vault files, and persist sending before Gmail POST.
@@ -439,3 +480,27 @@ jobs:
           LLM_SEC_MAX_RESULTS: ${{ secrets.LLM_SEC_MAX_RESULTS }}
           PENDING_LABELS_FILE: ${{ github.workspace }}/pending-labels.json
         run: pnpm tsx scripts/llm_sec_weekly_fetcher.ts --phase=label
+
+      # ----------------------------------------------------------------
+      # 届いていない週・写せなかった原稿を、赤で知らせる
+      #
+      # 必ず最後に置く。ラベルの段は success() なので、これより前に赤が在ると
+      # 取込済みのメールに processed ラベルが付かない。
+      # 今週の分の確かめは、予定の 3 回目だけ (1・2 回目はまだ届いていないことがある)。
+      # ----------------------------------------------------------------
+      - name: Report missing or rejected weekly reports
+        if: ${{ !cancelled() }}
+        working-directory: pipeline
+        env:
+          COPY_OUTCOME: ${{ steps.copy_reports.outcome }}
+          IS_LAST_RUN: ${{ github.event.schedule == '0 6 * * 1' }}
+        run: |
+          status=0
+          if [ "${COPY_OUTCOME}" != "success" ]; then
+            echo "::error::専用リポを取得できないか、写せない原稿が在ります (${COPY_OUTCOME})。専用リポの checkout と写す段のログを見てください。"
+            status=1
+          fi
+          if [ "${IS_LAST_RUN}" = "true" ]; then
+            pnpm tsx scripts/llm_sec_weekly_outbox.ts check --vault-root="${GITHUB_WORKSPACE}/vault" || status=1
+          fi
+          exit "${status}"
