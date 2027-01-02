@@ -311,7 +311,9 @@ jobs:
           }
           TS
           # Actions の shell は bash -e。赤を期待する呼び出しは if で包む。
-          if out=$(pnpm -s lint .lint-canary/canary.ts 2>&1); then rc=0; else rc=$?; fi
+          # Actions の中では oxlint が ::error を自動で出し、わざと悪いファイルの分まで
+          # 赤い注釈になる。ふつうの形で出し、本物の注釈だけが画面に残るようにする。
+          if out=$(pnpm -s lint --format=default .lint-canary/canary.ts 2>&1); then rc=0; else rc=$?; fi
           rm -rf .lint-canary
           printf '%s\n' "$out"
           [ "$rc" -ne 0 ] || { echo "::error::oxlint passed a known-bad file (rc=0)"; exit 1; }

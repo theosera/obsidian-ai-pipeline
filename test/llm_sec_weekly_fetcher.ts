@@ -855,7 +855,19 @@ export async function run(): Promise<TestSuiteResult> {
     const vaultRoot = vaultWithQueue(null);
     fs.mkdirSync(path.dirname(queuePath(vaultRoot)), { recursive: true });
     fs.writeFileSync(queuePath(vaultRoot), JSON.stringify({ schema: 'other@9', items: [] }), 'utf8');
-    assert.strictEqual(appendQuarantineQueueEntry(queuePath(vaultRoot), fetcherEntry()), false);
+    // 断る時の ::error:: は本番の CI に見せる注釈。試験では受け取って照らし、
+    // 通った試験が CI の画面に赤い注釈を残さないようにする。
+    const lines: string[] = [];
+    const origError = console.error;
+    console.error = (...a: unknown[]) => { lines.push(a.join(' ')); };
+    try {
+      assert.strictEqual(appendQuarantineQueueEntry(queuePath(vaultRoot), fetcherEntry()), false);
+    } finally {
+      console.error = origError;
+    }
+    assert.strictEqual(lines.length, 1);
+    assert.ok(lines[0].startsWith('::error::隔離キューの schema が想定外'),
+      `断った事は ::error:: 注釈で出す（出た行: ${lines[0]}）`);
     assert.strictEqual(
       JSON.parse(fs.readFileSync(queuePath(vaultRoot), 'utf8')).schema, 'other@9');
   });
